@@ -1,0 +1,152 @@
+name: iOS verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_ipa:
+        description: '테스트가 통과하면 Windows 재서명용 IPA 패키징'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: photoflip-ios-verification
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: ${{ toJSON(github.event.repository.private) == 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Select and boot an installed iPhone simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -showsdks
+          device_id="$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          runtimes = [k for k in devices if k.startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
+          for runtime in sorted(runtimes, key=lambda k: tuple(map(int, k.split("iOS-")[-1].split("-"))), reverse=True):
+              for device in devices[runtime]:
+                  if device["name"].startswith("iPhone") and device["isAvailable"]:
+                      print(device["udid"])
+                      sys.exit(0)
+          sys.exit("No installed iPhone simulator for this Xcode")')"
+          echo "device_id=$device_id" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$device_id"
+
+      - name: Compile app and tests for the simulator
+        env:
+          DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          path = "PhotoFlip.xcodeproj/xcshareddata/xcschemes/PhotoFlip.xcscheme"
+          xml = ET.parse(path)
+          variable = xml.find(".//TestAction/EnvironmentVariables/EnvironmentVariable[@key='PHOTOFLIP_LIBRARY_TEST']")
+          assert variable is not None
+          variable.set("isEnabled", "YES")
+          xml.write(path, encoding="UTF-8", xml_declaration=True)
+          PY
+          xcodebuild -project PhotoFlip.xcodeproj -scheme PhotoFlip \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" \
+            -derivedDataPath "$RUNNER_TEMP/photoflip-tests" \
+            CODE_SIGNING_ALLOWED=NO build-for-testing
+
+      - name: Run unit, UI and PhotoKit integration tests
+        env:
+          DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
+        run: |
+          set -euo pipefail
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          xcrun simctl install "$DEVICE_ID" "$RUNNER_TEMP/photoflip-tests/Build/Products/Debug-iphonesimulator/PhotoFlip.app"
+          xcrun simctl privacy "$DEVICE_ID" grant photos com.photoflip.princess
+          test_plan="$(find "$RUNNER_TEMP/photoflip-tests/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
+          test -f "$test_plan"
+          result="$RUNNER_TEMP/PhotoFlip.xcresult"
+          xcodebuild test-without-building -xctestrun "$test_plan" \
+            -destination "platform=iOS Simulator,id=$DEVICE_ID" -parallel-testing-enabled NO \
+            -resultBundlePath "$result" -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120
+          mkdir -p "$RUNNER_TEMP/photoflip-artifacts"
+          xcrun xcresulttool get test-results tests --path "$result" > "$RUNNER_TEMP/photoflip-artifacts/test-results.json"
+          python3 - "$RUNNER_TEMP/photoflip-artifacts/test-results.json" <<'PY'
+          import json
+          import sys
+
+          def nodes(value):
+              if isinstance(value, dict):
+                  yield value
+                  for child in value.values():
+                      yield from nodes(child)
+              elif isinstance(value, list):
+                  for child in value:
+                      yield from nodes(child)
+
+          with open(sys.argv[1]) as report:
+              results = list(nodes(json.load(report)))
+          required = [
+              "testExistingAssetCountIdentityPropertiesAndRestore",
+              "testAllEXIFOrientationsMirrorInDisplaySpace",
+              "testSettingsShowsAppVersionAndPrivacy",
+          ]
+          for test in required:
+              if not any(str(node.get("name", "")).startswith(test) and node.get("result") == "Passed" for node in results):
+                  sys.exit(f"Required test did not pass: {test}")
+          PY
+
+      - name: Build arm64 device app and package unsigned IPA
+        if: inputs.package_ipa
+        run: |
+          set -euo pipefail
+          xcodebuild -project PhotoFlip.xcodeproj -scheme PhotoFlip -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/photoflip-device" \
+            CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/photoflip-device/Build/Products/Release-iphoneos/PhotoFlip.app"
+          binary="$app/PhotoFlip"
+          test -f "$binary"
+          platform="$(xcrun vtool -show-build "$binary")"
+          printf '%s\n' "$platform"
+          grep -Eq 'platform[[:space:]]+IOS[[:space:]]*$' <<< "$platform"
+          xcrun lipo -verify_arch arm64 "$binary"
+          stage="$(mktemp -d)"
+          mkdir "$stage/Payload"
+          ditto "$app" "$stage/Payload/PhotoFlip.app"
+          ipa="$RUNNER_TEMP/photoflip-artifacts/PhotoFlip-unsigned.ipa"
+          ditto -c -k --keepParent "$stage/Payload" "$ipa"
+          unzip -tq "$ipa"
+          unzip -Z1 "$ipa" | awk '$0 == "Payload/PhotoFlip.app/PhotoFlip" { found = 1 } END { exit !found }'
+          (
+            cd "$RUNNER_TEMP/photoflip-artifacts"
+            shasum -a 256 PhotoFlip-unsigned.ipa > PhotoFlip-unsigned.ipa.sha256
+          )
+
+      - name: Check artifact size
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/photoflip-artifacts" <<'PYTHON'
+          from pathlib import Path
+          import sys
+
+          size = sum(path.stat().st_size for path in Path(sys.argv[1]).iterdir() if path.is_file())
+          if not 0 < size <= 20 * 1024 * 1024:
+              sys.exit("Artifact is empty or exceeds the 20 MiB limit")
+          PYTHON
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: PhotoFlip-iOS
+          path: ${{ runner.temp }}/photoflip-artifacts/
+          retention-days: 1
+          if-no-files-found: error

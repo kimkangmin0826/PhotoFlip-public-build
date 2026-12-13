@@ -1,0 +1,574 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		365105A7363828694F18B5DA /* build PhotoFlip/App/PhotoFlipApp.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 7159EADFED80CE664BB54F04;
+		};
+		BF0AF8DF8B839BD84FC33071 /* build PhotoFlip/Models/Batch.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 269F3FEF930B1821B1A3F709;
+		};
+		1A8DDB3AB9F2F694C7C57677 /* build PhotoFlip/Services/ImageTransformService.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = E47BFDC5CED94F47E75C70BF;
+		};
+		73AC09CDF65034080736DB45 /* build PhotoFlip/Services/PhotoEditingService.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 31454B805831D9652324F87C;
+		};
+		0C1E888546BB230A572D5F58 /* build PhotoFlip/Services/PhotoLibraryModel.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 14ADD3CAFD6B74AF03AAF6B7;
+		};
+		F1E434BEDBB93597BA70547D /* build PhotoFlip/Services/PhotoRequests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = E93E1D8DDBE38D18FA59A627;
+		};
+		256D21FC80076A1DEDB52E79 /* build PhotoFlip/Views/EditViews.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 262E5590134D9A66E8E45BC2;
+		};
+		701A84648C927BE178722025 /* build PhotoFlip/Views/GalleryView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 2E6BF56F3855EB37BAFCD865;
+		};
+		A867364E63B4E73904943689 /* build Tests/Core/BatchTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = F0133D4B15D737AC55882833;
+		};
+		C5A3CF27D5E5629F9EDCE748 /* build Tests/iOS/ImageTransformTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = C42789F4E269BFC79A4D7AB6;
+		};
+		29C16C466F88D599E7051240 /* build Tests/iOS/PhotoLibraryIntegrationTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 6443538E8A953EA240C6F8E7;
+		};
+		3E451FAE02E2C14C6529B6AD /* build PhotoFlip/Resources/Assets.xcassets */ = {
+			isa = PBXBuildFile;
+			fileRef = 35E047AA7A12B78944DEDA6C;
+		};
+		0D31AFE928CAF827672A18CE /* build PhotoFlip/Resources/PrivacyInfo.xcprivacy */ = {
+			isa = PBXBuildFile;
+			fileRef = B54FE3D9DDDE9A6EAAFED846;
+		};
+		122C4BE2C0988F7D670D7798 /* build UITests/PhotoFlipUITests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = 168AEAAD7D269FEA7D8B6929;
+		};
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		BB612401D0694E99B5FA2FDE /* PhotoFlipTestsproxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 244210E48437B6556980A702;
+			proxyType = 1;
+			remoteGlobalIDString = 761AA34BFD00A2E0326F4CCA;
+			remoteInfo = PhotoFlip;
+		};
+		4C1495DBBEFCCA4447E4EC65 /* PhotoFlipUITestsproxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 244210E48437B6556980A702;
+			proxyType = 1;
+			remoteGlobalIDString = 761AA34BFD00A2E0326F4CCA;
+			remoteInfo = PhotoFlip;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		7159EADFED80CE664BB54F04 /* file PhotoFlip/App/PhotoFlipApp.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhotoFlipApp.swift;
+			sourceTree = "<group>";
+		};
+		269F3FEF930B1821B1A3F709 /* file PhotoFlip/Models/Batch.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Batch.swift;
+			sourceTree = "<group>";
+		};
+		E47BFDC5CED94F47E75C70BF /* file PhotoFlip/Services/ImageTransformService.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ImageTransformService.swift;
+			sourceTree = "<group>";
+		};
+		31454B805831D9652324F87C /* file PhotoFlip/Services/PhotoEditingService.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhotoEditingService.swift;
+			sourceTree = "<group>";
+		};
+		14ADD3CAFD6B74AF03AAF6B7 /* file PhotoFlip/Services/PhotoLibraryModel.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhotoLibraryModel.swift;
+			sourceTree = "<group>";
+		};
+		E93E1D8DDBE38D18FA59A627 /* file PhotoFlip/Services/PhotoRequests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhotoRequests.swift;
+			sourceTree = "<group>";
+		};
+		262E5590134D9A66E8E45BC2 /* file PhotoFlip/Views/EditViews.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = EditViews.swift;
+			sourceTree = "<group>";
+		};
+		2E6BF56F3855EB37BAFCD865 /* file PhotoFlip/Views/GalleryView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = GalleryView.swift;
+			sourceTree = "<group>";
+		};
+		35E047AA7A12B78944DEDA6C /* file PhotoFlip/Resources/Assets.xcassets */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		B54FE3D9DDDE9A6EAAFED846 /* file PhotoFlip/Resources/PrivacyInfo.xcprivacy */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xml;
+			path = PrivacyInfo.xcprivacy;
+			sourceTree = "<group>";
+		};
+		798380411694B24AD3AA37B0 /* file PhotoFlip/Resources/Info.plist */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		F0133D4B15D737AC55882833 /* file Tests/Core/BatchTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = BatchTests.swift;
+			sourceTree = "<group>";
+		};
+		C42789F4E269BFC79A4D7AB6 /* file Tests/iOS/ImageTransformTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = ImageTransformTests.swift;
+			sourceTree = "<group>";
+		};
+		6443538E8A953EA240C6F8E7 /* file Tests/iOS/PhotoLibraryIntegrationTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhotoLibraryIntegrationTests.swift;
+			sourceTree = "<group>";
+		};
+		168AEAAD7D269FEA7D8B6929 /* file UITests/PhotoFlipUITests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhotoFlipUITests.swift;
+			sourceTree = "<group>";
+		};
+		1AC2E4214B166F5FE51BC101 /* PhotoFlipproduct */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = PhotoFlip.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		59CBC063653DD0DF17519C27 /* PhotoFlipTestsproduct */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = PhotoFlipTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		FF2B5505CD729E544406C002 /* PhotoFlipUITestsproduct */ = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			includeInIndex = 0;
+			path = PhotoFlipUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		EBA959902795A80FEE525318 /* PhotoFlipFrameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DA498BF8DF971ED66708F2A7 /* PhotoFlipTestsFrameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		38BF5AD5CBB55CE33138D308 /* PhotoFlipUITestsFrameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		6E121ADE26097FE2DF476B59 /* group PhotoFlip/App */ = {
+			isa = PBXGroup;
+			children = (
+				7159EADFED80CE664BB54F04,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		41489FB498A40F0309A5E511 /* group PhotoFlip/Models */ = {
+			isa = PBXGroup;
+			children = (
+				269F3FEF930B1821B1A3F709,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		8FFFF4488A9CB0F144832F5A /* group PhotoFlip/Services */ = {
+			isa = PBXGroup;
+			children = (
+				E47BFDC5CED94F47E75C70BF,
+				31454B805831D9652324F87C,
+				14ADD3CAFD6B74AF03AAF6B7,
+				E93E1D8DDBE38D18FA59A627,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		491B2E4824DAC9AB10B99583 /* group PhotoFlip/Views */ = {
+			isa = PBXGroup;
+			children = (
+				262E5590134D9A66E8E45BC2,
+				2E6BF56F3855EB37BAFCD865,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		2B8DB332BC0164C64CADF536 /* group PhotoFlip/Resources */ = {
+			isa = PBXGroup;
+			children = (
+				35E047AA7A12B78944DEDA6C,
+				B54FE3D9DDDE9A6EAAFED846,
+				798380411694B24AD3AA37B0,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		8439640CF7FF8B2FD0EBCC27 /* group Tests/Core */ = {
+			isa = PBXGroup;
+			children = (
+				F0133D4B15D737AC55882833,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		84403C2F9259E972D4DBE31B /* group Tests/iOS */ = {
+			isa = PBXGroup;
+			children = (
+				C42789F4E269BFC79A4D7AB6,
+				6443538E8A953EA240C6F8E7,
+			);
+			path = iOS;
+			sourceTree = "<group>";
+		};
+		1C2EAEAAE0499505459BF3D5 /* group UITests */ = {
+			isa = PBXGroup;
+			children = (
+				168AEAAD7D269FEA7D8B6929,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		0A3E27B8CA818264D75C8D81 /* products */ = {
+			isa = PBXGroup;
+			name = Products;
+			sourceTree = "<group>";
+			children = (
+				1AC2E4214B166F5FE51BC101,
+				59CBC063653DD0DF17519C27,
+				FF2B5505CD729E544406C002,
+			);
+		};
+		70789B91054A2AB6D5924267 /* group PhotoFlip */ = {
+			isa = PBXGroup;
+			children = (
+				6E121ADE26097FE2DF476B59,
+				41489FB498A40F0309A5E511,
+				8FFFF4488A9CB0F144832F5A,
+				491B2E4824DAC9AB10B99583,
+				2B8DB332BC0164C64CADF536,
+			);
+			path = PhotoFlip;
+			sourceTree = "<group>";
+		};
+		3B78EFC3B09DF4B1C71F1CD5 /* group Tests */ = {
+			isa = PBXGroup;
+			children = (
+				8439640CF7FF8B2FD0EBCC27,
+				84403C2F9259E972D4DBE31B,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		0D6E4079E36703EBD37C0072 /* main */ = {
+			isa = PBXGroup;
+			sourceTree = "<group>";
+			children = (
+				70789B91054A2AB6D5924267,
+				3B78EFC3B09DF4B1C71F1CD5,
+				1C2EAEAAE0499505459BF3D5,
+				0A3E27B8CA818264D75C8D81,
+			);
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		761AA34BFD00A2E0326F4CCA /* PhotoFlip */ = {
+			isa = PBXNativeTarget;
+			name = PhotoFlip;
+			productName = PhotoFlip;
+			productType = "com.apple.product-type.application";
+			productReference = 1AC2E4214B166F5FE51BC101;
+			dependencies = (
+			);
+			buildRules = (
+			);
+			buildPhases = (
+				D7081E4638CCCDE25F2F9FCD,
+				EBA959902795A80FEE525318,
+				9C0AAC812C021DEB15377E9E,
+			);
+			buildConfigurationList = 39A246827C1FAE631088F7AE;
+		};
+		7E98FDF10CD6E558D5D7DA97 /* PhotoFlipTests */ = {
+			isa = PBXNativeTarget;
+			name = PhotoFlipTests;
+			productName = PhotoFlipTests;
+			productType = "com.apple.product-type.bundle.unit-test";
+			productReference = 59CBC063653DD0DF17519C27;
+			dependencies = (
+				6258D9A12E2F4D0C77726FBD,
+			);
+			buildRules = (
+			);
+			buildPhases = (
+				857B7DEE29FFD7A21D2FF7B7,
+				DA498BF8DF971ED66708F2A7,
+				899166DD998EE4F5B803B37C,
+			);
+			buildConfigurationList = 2490B5DB51EC2B63CF944852;
+		};
+		99548E706472B7968DD475E5 /* PhotoFlipUITests */ = {
+			isa = PBXNativeTarget;
+			name = PhotoFlipUITests;
+			productName = PhotoFlipUITests;
+			productType = "com.apple.product-type.bundle.ui-testing";
+			productReference = FF2B5505CD729E544406C002;
+			dependencies = (
+				A8FE070494A529C5D1092F5F,
+			);
+			buildRules = (
+			);
+			buildPhases = (
+				8AC4E5FD9E05F59533405DA0,
+				38BF5AD5CBB55CE33138D308,
+				504540491938EAEFC78751D6,
+			);
+			buildConfigurationList = C51D07D55A618B6E1049C5E4;
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		244210E48437B6556980A702 /* project */ = {
+			isa = PBXProject;
+			buildConfigurationList = 76F8DEC3DFE0BDB465198890;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ko;
+			knownRegions = (
+				ko,
+				Base,
+			);
+			mainGroup = 0D6E4079E36703EBD37C0072;
+			productRefGroup = 0A3E27B8CA818264D75C8D81;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				761AA34BFD00A2E0326F4CCA,
+				7E98FDF10CD6E558D5D7DA97,
+				99548E706472B7968DD475E5,
+			);
+			attributes = { LastUpgradeCheck = 1600; TargetAttributes = { 761AA34BFD00A2E0326F4CCA = { CreatedOnToolsVersion = 16.0; }; 7E98FDF10CD6E558D5D7DA97 = { TestTargetID = 761AA34BFD00A2E0326F4CCA; }; 99548E706472B7968DD475E5 = { TestTargetID = 761AA34BFD00A2E0326F4CCA; }; }; };
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		9C0AAC812C021DEB15377E9E /* PhotoFlipResources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+				3E451FAE02E2C14C6529B6AD,
+				0D31AFE928CAF827672A18CE,
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		899166DD998EE4F5B803B37C /* PhotoFlipTestsResources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		504540491938EAEFC78751D6 /* PhotoFlipUITestsResources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		D7081E4638CCCDE25F2F9FCD /* PhotoFlipSources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				365105A7363828694F18B5DA,
+				BF0AF8DF8B839BD84FC33071,
+				1A8DDB3AB9F2F694C7C57677,
+				73AC09CDF65034080736DB45,
+				0C1E888546BB230A572D5F58,
+				F1E434BEDBB93597BA70547D,
+				256D21FC80076A1DEDB52E79,
+				701A84648C927BE178722025,
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		857B7DEE29FFD7A21D2FF7B7 /* PhotoFlipTestsSources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				A867364E63B4E73904943689,
+				C5A3CF27D5E5629F9EDCE748,
+				29C16C466F88D599E7051240,
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8AC4E5FD9E05F59533405DA0 /* PhotoFlipUITestsSources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+				122C4BE2C0988F7D670D7798,
+			);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		6258D9A12E2F4D0C77726FBD /* PhotoFlipTestsdep */ = {
+			isa = PBXTargetDependency;
+			target = 761AA34BFD00A2E0326F4CCA;
+			targetProxy = BB612401D0694E99B5FA2FDE;
+		};
+		A8FE070494A529C5D1092F5F /* PhotoFlipUITestsdep */ = {
+			isa = PBXTargetDependency;
+			target = 761AA34BFD00A2E0326F4CCA;
+			targetProxy = 4C1495DBBEFCCA4447E4EC65;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		BE9AB54C25AA0AB257C9F9A2 /* PhotoFlipDebug */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
+		};
+		CB156A67500C1CF43497A95E /* PhotoFlipRelease */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
+		};
+		05476B9AF962ACBD151DA307 /* PhotoFlipTestsDebug */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess.tests; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PhotoFlip.app/PhotoFlip"; };
+		};
+		EC33C0F6EC898FA83ABBBE44 /* PhotoFlipTestsRelease */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess.tests; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/PhotoFlip.app/PhotoFlip"; };
+		};
+		A439D0747CE81F02E012FC20 /* PhotoFlipUITestsDebug */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; TEST_TARGET_NAME = PhotoFlip; };
+		};
+		0F733114AA10234FFD1A927F /* PhotoFlipUITestsRelease */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess.uitests; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; TEST_TARGET_NAME = PhotoFlip; };
+		};
+		73EBF6644258C120893E685D /* projectDebug */ = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; CODE_SIGN_STYLE = Automatic; CLANG_ENABLE_MODULES = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; STRING_CATALOG_GENERATE_SYMBOLS = NO; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; };
+		};
+		0B0C687DF8B6B8DC790B519C /* projectRelease */ = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0; CODE_SIGN_STYLE = Automatic; CLANG_ENABLE_MODULES = YES; ENABLE_USER_SCRIPT_SANDBOXING = YES; STRING_CATALOG_GENERATE_SYMBOLS = NO; SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; };
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		39A246827C1FAE631088F7AE /* PhotoFlipconfigs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BE9AB54C25AA0AB257C9F9A2,
+				CB156A67500C1CF43497A95E,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		2490B5DB51EC2B63CF944852 /* PhotoFlipTestsconfigs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				05476B9AF962ACBD151DA307,
+				EC33C0F6EC898FA83ABBBE44,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C51D07D55A618B6E1049C5E4 /* PhotoFlipUITestsconfigs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A439D0747CE81F02E012FC20,
+				0F733114AA10234FFD1A927F,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		76F8DEC3DFE0BDB465198890 /* projectconfigs */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				73EBF6644258C120893E685D,
+				0B0C687DF8B6B8DC790B519C,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 244210E48437B6556980A702;
+}

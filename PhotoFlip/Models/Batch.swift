@@ -1,0 +1,133 @@
+import Foundation
+
+enum EditAction: Sendable {
+    case flip, undoFlip, restoreOriginal
+
+    var title: String {
+        switch self {
+        case .flip: "좌우반전"
+        case .undoFlip: "좌우반전 되돌리기"
+        case .restoreOriginal: "최초 원본으로 복원"
+        }
+    }
+}
+
+struct FlipAdjustment: Codable, Equatable {
+    static let identifier = "com.photoflip.princess.horizontal-mirror"
+    static let version = "2"
+    static let legacyVersion = "1"
+    let transform: String
+    let mirrored: Bool
+
+    init(mirrored: Bool) {
+        transform = "horizontal-in-display-space"
+        self.mirrored = mirrored
+    }
+
+    static func decode(identifier: String, version: String, data: Data) -> Self? {
+        guard identifier == Self.identifier, [legacyVersion, Self.version].contains(version),
+              let edit = try? JSONDecoder().decode(Self.self, from: data),
+              edit.transform == "horizontal-in-display-space" else { return nil }
+        return edit
+    }
+
+    // Version 2 describes the visible transform relative to the Photos editing base.
+    // Version 1 toggled whatever was visible, so a false v1 edit can have a mirrored base.
+    static func canResume(identifier: String, version: String, data: Data, action: EditAction) -> Bool {
+        guard version == Self.version, let edit = decode(identifier: identifier, version: version, data: data) else {
+            return false
+        }
+        switch action {
+        case .flip: return !edit.mirrored
+        case .undoFlip: return edit.mirrored
+        case .restoreOriginal: return false
+        }
+    }
+
+}
+
+enum BatchOutcome: Equatable, Sendable {
+    case success, failed(String), skipped(String), cancelled
+}
+
+struct BatchEntry: Equatable, Sendable {
+    let id: String
+    let outcome: BatchOutcome
+}
+
+struct BatchReport: Sendable {
+    let entries: [BatchEntry]
+
+    func count(_ outcome: BatchOutcome) -> Int {
+        entries.filter { $0.outcome == outcome }.count
+    }
+
+    var issues: [(reason: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            switch entry.outcome {
+            case .failed(let reason), .skipped(let reason): counts[reason, default: 0] += 1
+            case .success, .cancelled: break
+            }
+        }
+        return counts.map { (reason: $0.key, count: $0.value) }.sorted { $0.reason < $1.reason }
+    }
+
+    var failures: Int {
+        entries.filter { if case .failed = $0.outcome { true } else { false } }.count
+    }
+
+    var skipped: Int {
+        entries.filter { if case .skipped = $0.outcome { true } else { false } }.count
+    }
+}
+
+enum Preparation<Value> {
+    case ready(Value), skip(String)
+}
+
+enum BatchProcessor {
+    // Preparation is serial. Only these many rendered outputs can be staged at once.
+    static func run<Value>(
+        ids: [String],
+        batchSize: Int,
+        prepare: (String) async throws -> Preparation<Value>,
+        commit: ([(String, Value)]) async -> [String: BatchOutcome],
+        failure: (Error) -> String,
+        progress: (Int, Int) async -> Void
+    ) async -> BatchReport {
+        var seen = Set<String>()
+        let unique = ids.filter { seen.insert($0).inserted }
+        let limit = max(1, batchSize)
+        var results: [String: BatchOutcome] = [:]
+
+        batches: for start in stride(from: 0, to: unique.count, by: limit) {
+            if Task.isCancelled { break }
+            var staged: [(String, Value)] = []
+            for id in unique[start..<min(start + limit, unique.count)] {
+                if Task.isCancelled { break }
+                do {
+                    switch try await prepare(id) {
+                    case .ready(let value): staged.append((id, value))
+                    case .skip(let reason): results[id] = .skipped(reason)
+                    }
+                } catch is CancellationError {
+                    results[id] = .cancelled
+                    break batches
+                } catch {
+                    results[id] = .failed(failure(error))
+                }
+                await progress(results.count, unique.count)
+            }
+            if Task.isCancelled { break }
+            if !staged.isEmpty {
+                let committed = await commit(staged)
+                for (id, _) in staged {
+                    results[id] = committed[id] ?? .failed("사진 보관함 변경 결과를 확인할 수 없습니다.")
+                }
+                await progress(results.count, unique.count)
+            }
+        }
+        return BatchReport(entries: unique.map { BatchEntry(id: $0, outcome: results[$0] ?? .cancelled) })
+    }
+}

@@ -1,0 +1,247 @@
+import Photos
+import SwiftUI
+import UIKit
+
+struct ReviewView: View {
+    let assets: [PHAsset]
+    let action: EditAction?
+    @ObservedObject var library: PhotoLibraryModel
+    let confirm: (EditAction) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var index = 0
+    @State private var after = false
+    @State private var image: UIImage?
+    @State private var failed = false
+    @State private var restoreAlert = false
+    @State private var submitted = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    Text("선택한 사진 \(assets.count)장")
+                        .font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                    if action != .restoreOriginal {
+                        preview
+                        HStack {
+                            Button("이전 사진", systemImage: "chevron.left") { index -= 1 }
+                                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                                .disabled(index == 0)
+                            Spacer()
+                            Text("\(index + 1) / \(assets.count)").monospacedDigit()
+                            Spacer()
+                            Button("다음 사진", systemImage: "chevron.right") { index += 1 }
+                                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                                .disabled(index == assets.count - 1)
+                        }
+                        Picker("반전 비교", selection: $after) {
+                            Text("반전 전").tag(false)
+                            Text("반전 후").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Text(message)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .background(Princess.blush, in: RoundedRectangle(cornerRadius: 14))
+                    if let action {
+                        Button(action.title) {
+                            if action == .restoreOriginal { restoreAlert = true }
+                            else { submit(action) }
+                        }
+                        .buttonStyle(RoseButton())
+                        .disabled(submitted || library.working)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Princess.paper.ignoresSafeArea())
+            .navigationTitle(action?.title ?? "미리보기")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(action == nil ? "닫기" : "취소") { dismiss() }
+                }
+            }
+            .alert("최초 원본으로 복원할까요?", isPresented: $restoreAlert) {
+                Button("취소", role: .cancel) {}
+                Button("원본으로 복원", role: .destructive) { submit(.restoreOriginal) }
+            } message: {
+                Text("선택한 사진 \(assets.count)장의 좌우반전, 필터, 자르기, 회전 등 모든 편집이 제거될 수 있습니다.")
+            }
+        }
+    }
+
+    private var message: String {
+        switch action {
+        case .flip: "선택한 기존 사진에 반전을 적용해요. PhotoFlip으로 이미 반전한 사진은 건너뜁니다."
+        case .undoFlip: "PhotoFlip의 최근 좌우반전을 해제하고, 적용 전 사진 방향으로 되돌려요."
+        case .restoreOriginal: "최초 원본으로 복원하면 다른 앱과 사진 앱에서 적용한 편집도 제거될 수 있어요."
+        case nil: "미리보기에서는 사진 보관함이 변경되지 않아요."
+        }
+    }
+
+    private var preview: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16).fill(Princess.blush)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+                    .scaleEffect(x: after ? -1 : 1, y: 1)
+                    .accessibilityLabel(after ? "반전 후 사진" : "반전 전 사진")
+            } else if failed {
+                Text("미리보기를 불러오지 못했습니다.").foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).padding()
+            } else {
+                ProgressView("사진을 준비하고 있어요")
+            }
+        }
+        .frame(height: 340)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .task(id: index) {
+            let requested = index
+            image = nil
+            failed = false
+            let loaded = try? await PhotoRequests.image(
+                for: assets[requested], manager: PHImageManager.default(), size: CGSize(width: 1500, height: 1500)
+            )
+            guard !Task.isCancelled, index == requested else { return }
+            image = loaded
+            failed = loaded == nil
+        }
+    }
+
+    private func submit(_ action: EditAction) {
+        guard !submitted, !library.working else { return }
+        submitted = true
+        confirm(action)
+    }
+}
+
+struct BatchView: View {
+    @ObservedObject var library: PhotoLibraryModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Image(systemName: library.working ? "heart.circle" : "heart.circle.fill")
+                        .font(.system(size: 48)).foregroundStyle(Princess.rose).accessibilityHidden(true)
+                    if library.working {
+                        Text(library.cancelling ? "취소를 마무리하고 있어요" : "사진을 편집하고 있어요 ✨")
+                            .font(.title3.weight(.semibold))
+                        ProgressView(value: Double(library.processed), total: Double(max(1, library.total)))
+                        Text("\(library.processed) / \(library.total)장 결과 확정")
+                            .monospacedDigit()
+                        if let download = library.download {
+                            ProgressView(value: download) {
+                                Text("iCloud 다운로드 \(download.formatted(.percent.precision(.fractionLength(0))))")
+                            }
+                        }
+                        if library.cancelling {
+                            Text("이미 제출한 변경의 결과를 기다리는 중입니다.").font(.footnote)
+                        }
+                        Button("작업 취소", role: .cancel) { library.cancel() }
+                            .frame(minHeight: 44).disabled(library.cancelling)
+                    } else if let result = library.report {
+                        Text(result.count(.success) == result.entries.count ? "짜잔! 사진 편집이 완료됐어요 💕" : "편집 작업이 끝났어요")
+                            .font(.title3.weight(.semibold)).multilineTextAlignment(.center)
+                        VStack(alignment: .leading, spacing: 10) {
+                            row("전체 대상", result.entries.count)
+                            row("성공", result.count(.success))
+                            row("실패", result.failures)
+                            row("건너뜀", result.skipped)
+                            row("취소", result.count(.cancelled))
+                        }
+                        .padding(16)
+                        .background(Princess.blush, in: RoundedRectangle(cornerRadius: 16))
+                        ForEach(result.issues, id: \.reason) { issue in
+                            Text("\(issue.count)장 · \(issue.reason)")
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Button("확인") { dismiss() }.buttonStyle(RoseButton())
+                    }
+                }
+                .padding(22)
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Princess.paper.ignoresSafeArea())
+            .navigationTitle(library.working ? "작업 진행" : "작업 결과")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .interactiveDismissDisabled(library.working)
+    }
+
+    private func row(_ label: String, _ count: Int) -> some View {
+        LabeledContent(label, value: "\(count)장").monospacedDigit()
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var library: PhotoLibraryModel
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @AppStorage("jpegQuality") private var quality = 0.98
+    @AppStorage("appearance") private var appearance = "system"
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("사진 접근 권한") {
+                    LabeledContent("현재 접근", value: accessLabel)
+                    if library.access == .limited {
+                        Button("접근할 사진 추가") { library.manageLimitedAccess() }
+                    }
+                    Button("iOS 설정에서 관리") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                }
+                Section {
+                    Picker("JPEG 화질", selection: $quality) {
+                        Text("최고 화질").tag(0.98)
+                        Text("높은 화질").tag(0.94)
+                    }
+                    Picker("화면 모드", selection: $appearance) {
+                        Text("시스템 설정").tag("system")
+                        Text("라이트").tag("light")
+                        Text("다크").tag("dark")
+                    }
+                } header: {
+                    Text("앱 설정")
+                } footer: {
+                    Text("반전 결과는 편집 대상의 픽셀 크기를 유지한 JPEG로 저장됩니다.")
+                }
+                Section("개인정보 및 복원") {
+                    Text("이미지는 기기에서 처리해요. iCloud에 있는 사진은 Apple 사진 보관함에서 기기로 내려받을 수 있어요.")
+                    Text("최초 원본으로 복원하면 자르기, 필터, 회전 등 모든 사진 편집이 제거될 수 있어요.")
+                }
+                Section("PhotoFlip · Princess Edition") {
+                    LabeledContent("버전", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Princess.paper.ignoresSafeArea())
+            .navigationTitle("설정")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } }
+            }
+        }
+    }
+
+    private var accessLabel: String {
+        switch library.access {
+        case .authorized: "전체 접근"
+        case .limited: "제한된 접근"
+        case .denied: "접근 거부"
+        case .restricted: "시스템에서 제한"
+        case .notDetermined: "미설정"
+        @unknown default: "확인 필요"
+        }
+    }
+}

@@ -1,0 +1,19 @@
+# PhotoFlip · Princess Edition
+
+PhotoFlip uses PhotoKit to mirror selected photos in the iPhone photo library. The app targets iOS 17 and later. Image processing runs on the device.
+
+## Build and verify
+
+Run **Actions → iOS verification → Run workflow**. The manual workflow uses one standard GitHub-hosted macOS runner and has a 20-minute timeout. It compiles and runs the EXIF orientation, settings UI, and PhotoKit integration tests. The integration test uses a synthetic image in an isolated simulator.
+
+If packaging is enabled and verification passes, download the **PhotoFlip-iOS** artifact within one day. It contains `PhotoFlip-unsigned.ipa`, `PhotoFlip-unsigned.ipa.sha256`, and `test-results.json`. The production IPA targets arm64 iPhones. Compare the SHA-256 value using `Get-FileHash .\PhotoFlip-unsigned.ipa -Algorithm SHA256` in Windows PowerShell.
+
+## Install and refresh on an iPhone
+
+1. On Windows, follow the official requirements for iTunes and iLoader. Connect the iPhone by USB, trust the computer, and use iLoader to install SideStore with your free Apple Account.
+2. On the iPhone, trust your developer app and enable Developer Mode. Connect to Wi-Fi and LocalDevVPN, sign in to SideStore with the same account, and refresh SideStore once before adding an IPA.
+3. Save the verified IPA in Files and select it through **SideStore → My Apps → +**. SideStore applies the required development signature. Use Wi-Fi and LocalDevVPN for later refreshes from the iPhone. With a free account, check expiry in My Apps and refresh before seven days elapse.
+
+Enter Apple Account credentials on your own devices. Keep pairing files and signing materials out of GitHub.
+
+[SideStore prerequisites](https://docs.sidestore.io/docs/installation/prerequisites.html) · [Initial installation](https://docs.sidestore.io/docs/installation/install) · [SideStore FAQ](https://docs.sidestore.io/docs/faq.html)

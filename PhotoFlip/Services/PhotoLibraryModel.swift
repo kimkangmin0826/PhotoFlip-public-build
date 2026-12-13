@@ -1,0 +1,269 @@
+import Photos
+import SwiftUI
+import UIKit
+
+struct PhotoDay: Identifiable {
+    let day: Date?
+    var id: Date? { day }
+    var assets: [PHAsset]
+}
+
+@MainActor
+final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
+    @Published private(set) var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    @Published private(set) var days: [PhotoDay] = []
+    @Published private(set) var albums: [PHAssetCollection] = []
+    @Published private(set) var selected: Set<String> = []
+    @Published private(set) var revision = 0
+    @Published private(set) var working = false
+    @Published private(set) var cancelling = false
+    @Published private(set) var processed = 0
+    @Published private(set) var total = 0
+    @Published private(set) var download: Double?
+    @Published var report: BatchReport?
+
+    let images = PHCachingImageManager()
+    private(set) var albumID: String?
+    private(set) var newestFirst = true
+    private var orderedIDs: [String] = []
+    private var indexByID: [String: Int] = [:]
+    private var selectedOrder: [String] = []
+    private var work: Task<BatchReport, Never>?
+    private var refreshTask: Task<Void, Never>?
+    private var activeDownload: UUID?
+    private var badgeRequests = 0
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    override init() {
+        super.init()
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    deinit { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
+
+    var hasAccess: Bool { access == .authorized || access == .limited }
+    var albumTitle: String { albums.first(where: { $0.localIdentifier == albumID })?.localizedTitle ?? "모든 사진" }
+    var allVisibleSelected: Bool { !orderedIDs.isEmpty && orderedIDs.allSatisfy { selected.contains($0) } }
+
+    func authorize() async {
+        if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
+            _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        refresh()
+    }
+
+    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task { @MainActor [weak self] in self?.scheduleRefresh() }
+    }
+
+    private func scheduleRefresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            self?.refresh()
+        }
+    }
+
+    func refresh() {
+        access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if working && hasAccess { return }
+        if !hasAccess {
+            cancel()
+            albums = []
+            selected = []
+            selectedOrder = []
+            days = []
+            orderedIDs = []
+            indexByID = [:]
+        } else {
+            let collections = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
+            var list: [PHAssetCollection] = []
+            collections.enumerateObjects { album, _, _ in list.append(album) }
+            albums = list.sorted {
+                ($0.localizedTitle ?? "").localizedStandardCompare($1.localizedTitle ?? "") == .orderedAscending
+            }
+            if !albums.contains(where: { $0.localIdentifier == albumID }) { albumID = nil }
+            if !selected.isEmpty {
+                let fetch = PHAsset.fetchAssets(withLocalIdentifiers: Array(selected), options: nil)
+                var retained = Set<String>()
+                fetch.enumerateObjects { asset, _, _ in retained.insert(asset.localIdentifier) }
+                selected = retained
+                selectedOrder.removeAll { !retained.contains($0) }
+            }
+            loadGrid()
+        }
+        images.stopCachingImagesForAllAssets()
+        revision += 1
+    }
+
+    func setAlbum(_ id: String?) {
+        albumID = id
+        loadGrid()
+    }
+
+    func setSort(newest: Bool) {
+        newestFirst = newest
+        loadGrid()
+    }
+
+    private func loadGrid() {
+        let options = PHFetchOptions()
+        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
+        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: !newestFirst)]
+        let album = albums.first { $0.localIdentifier == albumID }
+        let result = album.map { PHAsset.fetchAssets(in: $0, options: options) } ?? PHAsset.fetchAssets(with: options)
+        let calendar = Calendar.current
+        var groups: [PhotoDay] = []
+        var ids: [String] = []
+        result.enumerateObjects { asset, _, _ in
+            let day = asset.creationDate.map { calendar.startOfDay(for: $0) }
+            if let last = groups.indices.last, groups[last].day == day {
+                groups[last].assets.append(asset)
+            } else {
+                groups.append(PhotoDay(day: day, assets: [asset]))
+            }
+            ids.append(asset.localIdentifier)
+        }
+        days = groups
+        orderedIDs = ids
+        indexByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+    }
+
+    func setSelected(_ ids: some Sequence<String>, to value: Bool) {
+        var updated = selected
+        if value {
+            for id in ids where updated.insert(id).inserted { selectedOrder.append(id) }
+        } else {
+            updated.subtract(ids)
+            selectedOrder.removeAll { !updated.contains($0) }
+        }
+        if updated != selected { selected = updated }
+    }
+
+    func toggle(_ id: String) { setSelected([id], to: !selected.contains(id)) }
+    func selectAll() { setSelected(orderedIDs, to: true) }
+    func clearSelection() { selected = []; selectedOrder = [] }
+
+    func selectRange(from: String, to: String, value: Bool) {
+        guard let a = indexByID[from], let b = indexByID[to] else { return }
+        setSelected(orderedIDs[min(a, b)...max(a, b)], to: value)
+    }
+
+    func selectedAssets() -> [PHAsset] {
+        let result = PHAsset.fetchAssets(withLocalIdentifiers: selectedOrder, options: nil)
+        var byID: [String: PHAsset] = [:]
+        result.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
+        return selectedOrder.compactMap { byID[$0] }
+    }
+
+    func badge(for asset: PHAsset) async -> Bool {
+        guard PHAssetResource.assetResources(for: asset).contains(where: { $0.type == .adjustmentData }) else {
+            return false
+        }
+        while badgeRequests >= 2 {
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return false }
+        }
+        guard !Task.isCancelled else { return false }
+        badgeRequests += 1
+        defer { badgeRequests -= 1 }
+        let input = try? await PhotoRequests.input(for: asset, network: false)
+        return PhotoEditingService.adjustment(input?.adjustmentData)?.mirrored == true
+    }
+
+    func manageLimitedAccess() {
+        guard access == .limited,
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+              var controller = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
+        while let presented = controller.presentedViewController { controller = presented }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+    }
+
+    func run(action: EditAction, ids: [String], quality: Double) {
+        guard !working, hasAccess, !ids.isEmpty else { return }
+        working = true
+        cancelling = false
+        total = ids.count
+        processed = 0
+        report = nil
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "PhotoFlip edit") { [weak self] in
+            Task { @MainActor in
+                self?.cancel()
+                self?.endBackgroundTask()
+            }
+        }
+
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            let renderer = ImageTransformService()
+            return await BatchProcessor.run(
+                ids: ids, batchSize: 4,
+                prepare: { id in
+                    let token = UUID()
+                    await self?.beginInput(token)
+                    defer { Task { @MainActor [weak self] in self?.endInput(token) } }
+                    return try await PhotoEditingService.prepare(
+                        id: id, action: action, quality: quality, renderer: renderer
+                    ) { [weak self] fraction in
+                        Task { @MainActor in self?.updateDownload(fraction, token: token) }
+                    }
+                },
+                commit: { await PhotoEditingService.commit($0) },
+                failure: { $0.localizedDescription },
+                progress: { count, _ in await self?.updateProcessed(count) }
+            )
+        }
+        work = task
+        Task {
+            let result = await task.value
+            work = nil
+            working = false
+            cancelling = false
+            activeDownload = nil
+            download = nil
+            endBackgroundTask()
+            setSelected(result.entries.lazy.filter { $0.outcome == .success }.map(\.id), to: false)
+            refresh()
+            report = result
+        }
+    }
+
+    private func beginInput(_ token: UUID) {
+        activeDownload = token
+        download = nil
+    }
+
+    private func endInput(_ token: UUID) {
+        guard activeDownload == token else { return }
+        activeDownload = nil
+        download = nil
+    }
+
+    private func updateDownload(_ value: Double, token: UUID) {
+        guard activeDownload == token else { return }
+        download = min(1, max(0, value))
+    }
+
+    private func updateProcessed(_ count: Int) { processed = count }
+
+    func cancel() {
+        guard working, !cancelling else { return }
+        cancelling = true
+        work?.cancel()
+    }
+
+    func memoryWarning() {
+        images.stopCachingImagesForAllAssets()
+        cancel()
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+}
