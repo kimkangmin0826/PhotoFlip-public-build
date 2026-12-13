@@ -61,7 +61,8 @@ enum PhotoEditingService {
         }
 
         let input = try await PhotoRequests.input(for: asset, network: true, canHandle: {
-            canResume($0, action: action)
+            // A mirrored edit must stay readable for .flip so the duplicate is skipped, not re-mirrored.
+            canResume($0, action: action) || (action == .flip && adjustment($0)?.mirrored == true)
         }, progress: progress)
         try Task.checkCancellation()
         let data = input.adjustmentData

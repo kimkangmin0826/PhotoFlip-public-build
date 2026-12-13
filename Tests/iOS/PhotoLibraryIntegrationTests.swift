@@ -46,8 +46,9 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
 
         try await applyForeignCrop(to: before)
         let cropped = try await PhotoRequests.input(for: asset(id), network: false)
-        XCTAssertEqual(cropped.adjustmentData?.formatIdentifier, "com.photoflip.tests.crop")
         try assertDimensions(cropped, width: 72, height: 48)
+        let croppedData = try await adjustmentData(id)
+        XCTAssertEqual(croppedData?.formatIdentifier, "com.photoflip.tests.crop")
 
         let flip = try await edit(id, action: .flip)
         XCTAssertEqual(flip, .success)
@@ -58,7 +59,8 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         XCTAssertTrue(updated.isFavorite)
         XCTAssertEqual(ids(PHAssetCollection.fetchAssetCollectionsContaining(updated, with: .album, options: nil)), albumIDs)
         let input = try await PhotoRequests.input(for: updated, network: false)
-        XCTAssertEqual(PhotoEditingService.adjustment(input.adjustmentData)?.mirrored, true)
+        let flippedData = try await adjustmentData(id)
+        XCTAssertEqual(PhotoEditingService.adjustment(flippedData)?.mirrored, true)
         XCTAssertEqual(input.fullSizeImageOrientation, 1)
         try assertDimensions(input, width: 72, height: 48)
         try assertLeftSideIsRed(input, red: false)
@@ -73,7 +75,8 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         let undo = try await edit(id, action: .undoFlip)
         XCTAssertEqual(undo, .success)
         let undone = try await PhotoRequests.input(for: asset(id), network: false)
-        XCTAssertEqual(PhotoEditingService.adjustment(undone.adjustmentData)?.mirrored, false)
+        let undoneData = try await adjustmentData(id)
+        XCTAssertEqual(PhotoEditingService.adjustment(undoneData)?.mirrored, false)
         try assertDimensions(undone, width: 72, height: 48)
         try assertLeftSideIsRed(undone, red: true)
         let redo = try await edit(id, action: .flip)
@@ -94,6 +97,11 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         #else
         throw XCTSkip("이 테스트는 격리된 시뮬레이터에서만 실행합니다.")
         #endif
+    }
+
+    // Photos only reports adjustment data when canHandleAdjustmentData accepts it.
+    private func adjustmentData(_ id: String) async throws -> PHAdjustmentData? {
+        try await PhotoRequests.input(for: asset(id), network: false, canHandle: { _ in true }).adjustmentData
     }
 
     private func asset(_ id: String) throws -> PHAsset {
