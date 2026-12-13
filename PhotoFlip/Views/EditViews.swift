@@ -222,6 +222,7 @@ struct SettingsView: View {
                 }
                 Section("PhotoFlip · Princess Edition") {
                     LabeledContent("버전", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
+                        .accessibilityIdentifier("app-version")
                 }
             }
             .scrollContentBackground(.hidden)
