@@ -170,7 +170,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
         guard !Task.isCancelled else { return false }
         badgeRequests += 1
         defer { badgeRequests -= 1 }
-        let input = try? await PhotoRequests.input(for: asset, network: false)
+        let input = try? await PhotoRequests.input(for: asset, network: false, canHandle: { PhotoEditingService.adjustment($0) != nil })
         return PhotoEditingService.adjustment(input?.adjustmentData)?.mirrored == true
     }
 

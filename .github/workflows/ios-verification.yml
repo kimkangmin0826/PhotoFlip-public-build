@@ -132,7 +132,7 @@ jobs:
           platform="$(xcrun vtool -show-build "$binary")"
           printf '%s\n' "$platform"
           grep -Eq 'platform[[:space:]]+IOS[[:space:]]*$' <<< "$platform"
-          xcrun lipo -verify_arch arm64 "$binary"
+          xcrun lipo "$binary" -verify_arch arm64
           stage="$(mktemp -d)"
           mkdir "$stage/Payload"
           ditto "$app" "$stage/Payload/PhotoFlip.app"
