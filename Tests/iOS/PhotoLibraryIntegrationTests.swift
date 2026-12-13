@@ -11,8 +11,9 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {
             throw XCTSkip("별도 테스트 시뮬레이터에서 PHOTOFLIP_LIBRARY_TEST=1을 설정하세요.")
         }
-        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
-            XCTFail("테스트 시뮬레이터에서 전체 사진 접근을 허용해야 합니다.")
+        let authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard authorization == .authorized else {
+            XCTFail("테스트 시뮬레이터에서 전체 사진 접근을 허용해야 합니다 (status: \(authorization.rawValue)).")
             return
         }
         let date = Date(timeIntervalSince1970: 1_600_000_000)
