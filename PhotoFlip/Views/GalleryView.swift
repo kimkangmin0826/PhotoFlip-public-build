@@ -5,13 +5,11 @@ import UIKit
 struct GalleryView: View {
     @ObservedObject var library: PhotoLibraryModel
     @AppStorage("jpegQuality") private var quality = 0.98
+    @AppStorage("flipLivePhotos") private var includeLive = false
     @ScaledMetric(relativeTo: .body) private var minimumTile = 99.0
     @Environment(\.openURL) private var openURL
     @State private var sheet: Sheet?
     @State private var dragMode = false
-    @State private var frames: [String: CGRect] = [:]
-    @State private var lastDragID: String?
-    @State private var dragValue = true
 
     private enum Sheet: Identifiable {
         case settings, review([PHAsset], EditAction?)
@@ -41,8 +39,8 @@ struct GalleryView: View {
                         } else {
                             gallery
                         }
+                        selectionBar
                     }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { selectionBar }
                 } else {
                     accessView
                 }
@@ -75,7 +73,8 @@ struct GalleryView: View {
             case .settings: SettingsView(library: library)
             case .review(let assets, let action):
                 ReviewView(assets: assets, action: action, library: library) { confirmed in
-                    library.run(action: confirmed, ids: assets.map(\.localIdentifier), quality: quality)
+                    library.run(action: confirmed, ids: assets.map(\.localIdentifier), quality: quality,
+                                includeLive: includeLive)
                     sheet = nil
                 }
             }
@@ -150,8 +149,6 @@ struct GalleryView: View {
             }
             Button {
                 dragMode.toggle()
-                lastDragID = nil
-                if !dragMode { frames = [:] }
             } label: {
                 Image(systemName: dragMode ? "hand.draw.fill" : "hand.draw")
                     .frame(minWidth: 44, minHeight: 44)
@@ -172,64 +169,14 @@ struct GalleryView: View {
     private var gallery: some View {
         VStack(spacing: 0) {
             if dragMode {
-                Text("사진 위를 쓸어 선택하거나 해제하세요. 이동하려면 연속 선택을 꺼 주세요.")
+                Text("어느 방향이든 쓸어서 선택하거나 해제해요. 이동은 두 손가락으로 하거나 화면 끝에 손가락을 두세요.")
                     .font(.footnote)
                     .frame(maxWidth: .infinity)
                     .padding(8)
                     .background(Princess.blush)
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    ForEach(library.days) { group in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Group {
-                                if let date = group.day { Text(date, format: .dateTime.year().month().day()) }
-                                else { Text("촬영일 없음") }
-                            }
-                            .font(.headline)
-                            .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(minimumTile, 160)), spacing: 4)], spacing: 4) {
-                                ForEach(group.assets, id: \.localIdentifier) { asset in
-                                    let id = asset.localIdentifier
-                                    Button { library.toggle(id) } label: {
-                                        PhotoTile(asset: asset, selected: library.selected.contains(id), library: library)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .background {
-                                        if dragMode {
-                                            GeometryReader { proxy in
-                                                Color.clear.preference(key: TileFrames.self,
-                                                                       value: [id: proxy.frame(in: .named("gallery"))])
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 10)
-            }
-            .coordinateSpace(name: "gallery")
-            .scrollDisabled(dragMode)
-            .onPreferenceChange(TileFrames.self) { frames = $0 }
-            .simultaneousGesture(DragGesture(minimumDistance: 8, coordinateSpace: .named("gallery"))
-                .onChanged { event in
-                    guard dragMode else { return }
-                    if lastDragID == nil,
-                       let first = frames.first(where: { $0.value.contains(event.startLocation) })?.key {
-                        dragValue = !library.selected.contains(first)
-                        lastDragID = first
-                        library.setSelected([first], to: dragValue)
-                    }
-                    guard let old = lastDragID,
-                          let id = frames.first(where: { $0.value.contains(event.location) })?.key,
-                          id != old else { return }
-                    library.selectRange(from: old, to: id, value: dragValue)
-                    lastDragID = id
-                }
-                .onEnded { _ in lastDragID = nil }, including: dragMode ? .all : .none)
+            PhotoGrid(library: library, days: library.days, selected: library.selected,
+                      version: library.gridVersion, minimumTile: min(minimumTile, 160), dragAnywhere: dragMode)
         }
     }
 
@@ -260,8 +207,13 @@ struct GalleryView: View {
             .opacity(library.selected.isEmpty ? 0.55 : 1)
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 8)
-        .background(Princess.paper.shadow(color: .black.opacity(0.07), radius: 8, y: -2))
+        .padding(.bottom, 4)
+        .background {
+            Princess.paper.shadow(color: .black.opacity(0.07), radius: 8, y: -2)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("selection-bar")
     }
 
     private var previewButton: some View {
@@ -281,14 +233,7 @@ struct GalleryView: View {
     }
 }
 
-private struct TileFrames: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
-private struct PhotoTile: View {
+struct PhotoTile: View {
     let asset: PHAsset
     let selected: Bool
     @ObservedObject var library: PhotoLibraryModel

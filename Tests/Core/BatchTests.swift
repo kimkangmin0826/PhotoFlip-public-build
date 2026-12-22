@@ -115,4 +115,47 @@ final class BatchTests: XCTestCase {
         XCTAssertFalse(FlipAdjustment.canResume(identifier: id, version: "2", data: Data(), action: .undoFlip))
     }
 
+
+    func testDragSelectsAndShrinksWhenReversed() {
+        let ids = ["a", "b", "c", "d", "e"]
+        let drag = DragSelection(base: ["e"], anchor: 1, selects: true)
+        XCTAssertEqual(drag.order(to: 3, ids: ids), ["e", "b", "c", "d"])
+        XCTAssertEqual(drag.order(to: 2, ids: ids), ["e", "b", "c"])
+        XCTAssertEqual(drag.order(to: 0, ids: ids), ["e", "b", "a"])
+        XCTAssertEqual(drag.order(to: 4, ids: ids), ["e", "b", "c", "d"])
+    }
+
+    func testDragDeselectsOnlyTheCurrentRange() {
+        let ids = ["a", "b", "c", "d"]
+        let drag = DragSelection(base: ids, anchor: 1, selects: false)
+        XCTAssertEqual(drag.order(to: 2, ids: ids), ["a", "d"])
+        XCTAssertEqual(drag.order(to: 1, ids: ids), ["a", "c", "d"])
+    }
+
+    func testDragAcrossThousandPhotos() {
+        let ids = (0..<1000).map(String.init)
+        let drag = DragSelection(base: [], anchor: 0, selects: true)
+        let start = Date()
+        for index in stride(from: 0, to: 1000, by: 7) {
+            XCTAssertEqual(drag.order(to: index, ids: ids).count, index + 1)
+        }
+        XCTAssertEqual(drag.order(to: 999, ids: ids), ids)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+    }
+
+    func testGridHitInGapsHeadersAndMargins() {
+        // Two rows of two tiles, then a header gap and one tile in the next group.
+        let frames = [(0, 8, 0), (1, 112, 0), (2, 8, 104), (3, 112, 104), (4, 8, 250)].map {
+            (index: $0.0, frame: CGRect(x: $0.1, y: $0.2, width: 100, height: 100))
+        }
+        func hit(_ x: Double, _ y: Double) -> Int? { GridHit.index(at: CGPoint(x: x, y: y), in: frames) }
+        XCTAssertEqual(hit(50, 50), 0)
+        XCTAssertEqual(hit(110, 50), 0)
+        XCTAssertEqual(hit(200, 102), 1)
+        XCTAssertEqual(hit(2, 150), 2)
+        XCTAssertEqual(hit(150, 230), 3)
+        XCTAssertEqual(hit(300, 300), 4)
+        XCTAssertEqual(hit(50, -20), 0)
+        XCTAssertNil(GridHit.index(at: .zero, in: []))
+    }
 }

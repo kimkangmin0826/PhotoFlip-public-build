@@ -14,6 +14,7 @@ struct ReviewView: View {
     @State private var failed = false
     @State private var restoreAlert = false
     @State private var submitted = false
+    @AppStorage("flipLivePhotos") private var includeLive = false
 
     var body: some View {
         NavigationStack {
@@ -45,6 +46,9 @@ struct ReviewView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
                         .background(Princess.blush, in: RoundedRectangle(cornerRadius: 14))
+                    if (action == .flip || action == nil) && assets.contains(where: { $0.mediaSubtypes.contains(.photoLive) }) {
+                        LiveToggle(isOn: $includeLive)
+                    }
                     if let action {
                         Button(action.title) {
                             if action == .restoreOriginal { restoreAlert = true }
@@ -123,6 +127,7 @@ struct ReviewView: View {
 struct BatchView: View {
     @ObservedObject var library: PhotoLibraryModel
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("flipLivePhotos") private var includeLive = false
 
     var body: some View {
         NavigationStack {
@@ -158,10 +163,23 @@ struct BatchView: View {
                         }
                         .padding(16)
                         .background(Princess.blush, in: RoundedRectangle(cornerRadius: 16))
-                        ForEach(result.issues, id: \.reason) { issue in
-                            Text("\(issue.count)장 · \(issue.reason)")
-                                .font(.subheadline)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        LazyVStack(spacing: 10) {
+                            ForEach(result.entries, id: \.id) { entry in
+                                switch entry.outcome {
+                                case .failed(let reason): IssueRow(id: entry.id, kind: "실패", reason: reason, library: library)
+                                case .skipped(let reason): IssueRow(id: entry.id, kind: "건너뜀", reason: reason, library: library)
+                                case .success, .cancelled: EmptyView()
+                                }
+                            }
+                        }
+                        if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.liveConsentReason) }) {
+                            LiveToggle(isOn: $includeLive)
+                        }
+                        if !library.retryableIDs.isEmpty {
+                            Button("실패·건너뜀 \(library.retryableIDs.count)장 다시 시도") {
+                                library.retry(includeLive: includeLive)
+                            }
+                            .frame(minHeight: 44)
                         }
                         Button("확인") { dismiss() }.buttonStyle(RoseButton())
                     }
@@ -179,6 +197,52 @@ struct BatchView: View {
 
     private func row(_ label: String, _ count: Int) -> some View {
         LabeledContent(label, value: "\(count)장").monospacedDigit()
+    }
+}
+
+private struct LiveToggle: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading) {
+                Text("Live Photo 포함")
+                Text("움직임은 유지되지만 편집본의 HDR 밝기는 줄 수 있어요. 원본 복원은 가능해요.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct IssueRow: View {
+    let id: String
+    let kind: String
+    let reason: String
+    let library: PhotoLibraryModel
+    @State private var image: UIImage?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ZStack {
+                Princess.blush
+                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                else { Image(systemName: "photo").foregroundStyle(Princess.rose) }
+            }
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(kind).font(.subheadline.weight(.semibold))
+                Text(reason).font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+        .task {
+            guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else { return }
+            image = try? await PhotoRequests.image(for: asset, manager: library.images,
+                                                   size: CGSize(width: 168, height: 168), contentMode: .aspectFill)
+        }
     }
 }
 
@@ -214,7 +278,7 @@ struct SettingsView: View {
                 } header: {
                     Text("앱 설정")
                 } footer: {
-                    Text("반전 결과는 편집 대상의 픽셀 크기를 유지한 JPEG로 저장됩니다.")
+                    Text("반전 결과는 픽셀 크기를 유지하고 가능하면 원래 형식(JPEG·HEIC·PNG)으로 저장돼요. 화질 설정은 JPEG·HEIC에 적용돼요.")
                 }
                 Section("개인정보 및 복원") {
                     Text("이미지는 기기에서 처리해요. iCloud에 있는 사진은 Apple 사진 보관함에서 기기로 내려받을 수 있어요.")

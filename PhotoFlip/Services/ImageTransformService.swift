@@ -14,15 +14,42 @@ final class ImageTransformService {
         return upright.transformed(by: flip)
     }
 
-    func render(input: URL, orientation: Int32, output: URL, quality: Double, mirrorPixels: Bool = true) throws {
+    // Auxiliary data that must survive an edit. Both gain map flavours count as one.
+    static func auxiliaryKinds(of source: CGImageSource) -> Set<String> {
+        var types: [(String, CFString)] = [
+            ("HDR", kCGImageAuxiliaryDataTypeHDRGainMap), ("depth", kCGImageAuxiliaryDataTypeDepth),
+            ("disparity", kCGImageAuxiliaryDataTypeDisparity), ("portrait", kCGImageAuxiliaryDataTypePortraitEffectsMatte),
+            ("hair", kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte),
+            ("skin", kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte),
+            ("teeth", kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte),
+            ("glasses", kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte),
+            ("sky", kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte)
+        ]
+        if #available(iOS 18, *) { types.append(("HDR", kCGImageAuxiliaryDataTypeISOGainMap)) }
+        return Set(types.filter { CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, $0.1) != nil }.map { $0.0 })
+    }
+
+    // Keeps the container of the input so that PNG stays lossless and HEIC stays HEIC.
+    static func preferredType(of input: URL) -> UTType {
+        let type = CGImageSourceCreateWithURL(input as CFURL, nil).flatMap(CGImageSourceGetType) as String?
+        switch type {
+        case UTType.png.identifier: return .png
+        case UTType.heic.identifier, UTType.heif.identifier: return .heic
+        default: return .jpeg
+        }
+    }
+
+    func render(input: URL, orientation: Int32, output: URL, quality: Double, mirrorPixels: Bool = true,
+                as outputType: UTType = .jpeg) throws {
         try autoreleasepool {
             guard let orientation = CGImagePropertyOrientation(rawValue: UInt32(clamping: orientation)),
                   let source = CGImageSourceCreateWithURL(input as CFURL, nil),
                   let type = CGImageSourceGetType(source) else { throw PhotoError.input }
-            guard [UTType.jpeg.identifier, UTType.heic.identifier].contains(type as String),
-                  CGImageSourceGetCount(source) == 1,
+            let supported = [UTType.jpeg, .heic, .heif, .png].map(\.identifier)
+            guard supported.contains(type as String),
+                  CGImageSourceGetCount(source) == 1 || type as String != UTType.png.identifier,
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else {
-                throw PhotoError.unsupported("단일 JPEG 또는 HEIC 사진만 반전할 수 있습니다.")
+                throw PhotoError.unsupported("JPEG, HEIC, PNG 사진만 반전할 수 있어요. 애니메이션·RAW 형식은 지원하지 않아요.")
             }
             guard let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
                   let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
@@ -39,52 +66,78 @@ final class ImageTransformService {
             let memoryNeeded = max(36_000_000, pixels * 10)
             guard UInt64(os_proc_available_memory()) >= UInt64(memoryNeeded) else { throw PhotoError.storage }
             #endif
-            var auxiliaryTypes = [
-                kCGImageAuxiliaryDataTypeHDRGainMap, kCGImageAuxiliaryDataTypeDepth,
-                kCGImageAuxiliaryDataTypeDisparity, kCGImageAuxiliaryDataTypePortraitEffectsMatte,
-                kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte,
-                kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte,
-                kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte,
-                kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte,
-                kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte
-            ]
-            if #available(iOS 18, *) { auxiliaryTypes.append(kCGImageAuxiliaryDataTypeISOGainMap) }
-            guard (properties[kCGImagePropertyHasAlpha as String] as? Bool) != true,
-                  (properties[kCGImagePropertyDepth as String] as? Int ?? 0) == 8,
-                  !auxiliaryTypes.contains(where: { CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, $0) != nil }) else {
-                throw PhotoError.unsupported("투명도, HDR, 깊이 또는 보조 이미지가 있는 사진은 제외했습니다.")
-            }
+            let kinds = Self.auxiliaryKinds(of: source)
             guard let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-                  let colorSpace = image.colorSpace else { throw PhotoError.input }
-            if #available(iOS 18, *), image.contentHeadroom > 1 {
-                throw PhotoError.unsupported("HDR 사진은 반전 대상에서 제외합니다.")
+                  let imageSpace = image.colorSpace,
+                  let primary = CIImage(contentsOf: input) else { throw PhotoError.input }
+            let deep = image.bitsPerComponent > 8
+            if #available(iOS 18, *), image.contentHeadroom > 1, !kinds.contains("HDR") {
+                throw PhotoError.unsupported("게인 맵이 없는 HDR 사진은 밝기를 보존할 수 없어 지원하지 않아요.")
             }
-            switch image.alphaInfo {
-            case .none, .noneSkipFirst, .noneSkipLast: break
-            default: throw PhotoError.unsupported("투명 이미지 형식은 제외했습니다.")
+            if deep && outputType != .png {
+                throw PhotoError.unsupported("10비트 이상 HDR 사진은 화질을 보존할 수 없어 지원하지 않아요.")
             }
-            guard let colorName = colorSpace.name,
-                  [CGColorSpace.sRGB, CGColorSpace.displayP3, CGColorSpace.adobeRGB1998,
-                   CGColorSpace.genericRGBLinear].contains(where: { CFEqual($0, colorName) }) else {
+            let hasAlpha = (properties[kCGImagePropertyHasAlpha as String] as? Bool) == true
+            if hasAlpha && outputType == .jpeg {
+                throw PhotoError.unsupported("투명도를 보존할 수 없어 지원하지 않아요.")
+            }
+            guard imageSpace.model == .rgb || imageSpace.model == .monochrome || imageSpace.model == .indexed,
+                  let fallback = CGColorSpace(name: CGColorSpace.sRGB) else {
                 throw PhotoError.unsupported("보존을 확인할 수 없는 색상 프로파일의 사진입니다.")
             }
-            let sourceImage = CIImage(cgImage: image)
-            let result = mirrorPixels ? Self.mirrored(sourceImage, orientation: orientation) : sourceImage.oriented(orientation)
-            guard let rendered = context.createCGImage(result, from: result.extent, format: .RGBA8, colorSpace: colorSpace),
-                  let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
-                throw PhotoError.output
+            let colorSpace = imageSpace.model == .rgb && imageSpace.supportsOutput ? imageSpace : fallback
+
+            func place(_ image: CIImage) -> CIImage {
+                let placed = mirrorPixels ? Self.mirrored(image, orientation: orientation) : image.oriented(orientation)
+                var metadata = image.properties
+                metadata[kCGImagePropertyOrientation as String] = 1
+                if var tiff = metadata[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+                    tiff[kCGImagePropertyTIFFOrientation as String] = 1
+                    metadata[kCGImagePropertyTIFFDictionary as String] = tiff
+                }
+                return placed.settingProperties(metadata)
             }
-            let settings = [
-                kCGImageDestinationLossyCompressionQuality as String: quality,
-                kCGImagePropertyOrientation as String: 1
-            ] as [String: Any]
-            CGImageDestinationAddImage(destination, rendered, settings as CFDictionary)
-            guard CGImageDestinationFinalize(destination),
-                  let saved = CGImageSourceCreateWithURL(output as CFURL, nil),
+
+            var options: [CIImageRepresentationOption: Any] = [:]
+            if outputType != .png {
+                options[CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)] = quality
+            }
+            var auxiliary: [(CIImageOption, CIImageRepresentationOption, String)] = [
+                (.auxiliaryHDRGainMap, .hdrGainMapImage, "HDR"), (.auxiliaryDepth, .depthImage, "depth"),
+                (.auxiliaryDisparity, .disparityImage, "disparity"),
+                (.auxiliaryPortraitEffectsMatte, .portraitEffectsMatteImage, "portrait"),
+                (.auxiliarySemanticSegmentationHairMatte, .semanticSegmentationHairMatteImage, "hair"),
+                (.auxiliarySemanticSegmentationSkinMatte, .semanticSegmentationSkinMatteImage, "skin"),
+                (.auxiliarySemanticSegmentationTeethMatte, .semanticSegmentationTeethMatteImage, "teeth"),
+                (.auxiliarySemanticSegmentationGlassesMatte, .semanticSegmentationGlassesMatteImage, "glasses")
+            ]
+            auxiliary.append((.auxiliarySemanticSegmentationSkyMatte, .semanticSegmentationSkyMatteImage, "sky"))
+            for (read, write, kind) in auxiliary where kinds.contains(kind) {
+                if let extra = CIImage(contentsOf: input, options: [read: true]) { options[write] = place(extra) }
+            }
+
+            let result = place(primary)
+            do {
+                switch outputType {
+                case .png:
+                    try context.writePNGRepresentation(of: result, to: output, format: deep ? .RGBA16 : .RGBA8,
+                                                       colorSpace: colorSpace, options: options)
+                case .heic:
+                    try context.writeHEIFRepresentation(of: result, to: output, format: .RGBA8,
+                                                        colorSpace: colorSpace, options: options)
+                default:
+                    try context.writeJPEGRepresentation(of: result, to: output, colorSpace: colorSpace, options: options)
+                }
+            } catch { throw PhotoError.output }
+            guard let saved = CGImageSourceCreateWithURL(output as CFURL, nil),
                   let info = CGImageSourceCopyPropertiesAtIndex(saved, 0, nil) as? [String: Any],
                   info[kCGImagePropertyPixelWidth as String] as? Int == Int(result.extent.width),
                   info[kCGImagePropertyPixelHeight as String] as? Int == Int(result.extent.height),
                   (info[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1 else { throw PhotoError.output }
+            // Never save a photo that silently lost its HDR or portrait data.
+            guard Self.auxiliaryKinds(of: saved).isSuperset(of: kinds) else {
+                throw PhotoError.unsupported("HDR·인물 보조 데이터를 그대로 보존할 수 없어 바꾸지 않았어요.")
+            }
         }
     }
 }

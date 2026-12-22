@@ -34,4 +34,27 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
+    func testSelectionBarSitsBelowGridAndDragSelects() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        let bar = app.descendants(matching: .any)["selection-bar"].firstMatch
+        XCTAssertTrue(bar.exists)
+        let window = app.windows.firstMatch.frame
+        XCTAssertLessThanOrEqual(grid.frame.maxY, bar.frame.minY + 1)
+        XCTAssertLessThanOrEqual(window.maxY - bar.frame.maxY, 40)
+
+        // A sideways drag selects without turning on any mode; the same drag again deselects.
+        let first = grid.cells.element(boundBy: 0)
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        let start = first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: first.frame.width * 1.1, dy: 0))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(app.staticTexts["선택 2장"].waitForExistence(timeout: 5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 5))
+        #endif
+    }
 }

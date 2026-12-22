@@ -1,3 +1,4 @@
+import CoreImage
 import Foundation
 import Photos
 import UniformTypeIdentifiers
@@ -7,10 +8,10 @@ final class PendingEdit {
     let output: PHContentEditingOutput?
     let renderedURL: URL?
 
-    init(asset: PHAsset, output: PHContentEditingOutput? = nil) {
+    init(asset: PHAsset, output: PHContentEditingOutput? = nil, renderedURL: URL? = nil) {
         self.asset = asset
         self.output = output
-        renderedURL = output?.renderedContentURL
+        self.renderedURL = renderedURL
     }
 
     deinit {
@@ -30,6 +31,7 @@ enum PhotoEditingService {
 
     static func prepare(
         id: String, action: EditAction, quality: Double, renderer: ImageTransformService,
+        includeLive: Bool = false,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Preparation<PendingEdit> {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
@@ -51,13 +53,15 @@ enum PhotoEditingService {
             return .ready(PendingEdit(asset: asset))
         }
 
-        guard asset.mediaSubtypes.intersection([.photoLive, .photoHDR, .photoDepthEffect]).isEmpty else {
-            return .skip("Live Photo, HDR 및 인물 사진은 반전 대상에서 제외합니다.")
+        let isLive = asset.mediaSubtypes.contains(.photoLive)
+        if isLive && action == .flip && !includeLive {
+            return .skip(liveConsentReason)
         }
-        let originals = resources.filter { $0.type == .photo || $0.type == .alternatePhoto }
-        guard originals.count == 1, let original = originals.first,
-              [UTType.jpeg.identifier, UTType.heic.identifier].contains(original.uniformTypeIdentifier) else {
-            return .skip("RAW, ProRAW, PNG 및 기타 유형의 원본은 반전 대상에서 제외합니다.")
+        // RAW+JPEG keeps the RAW file untouched; a RAW-only original would have to be developed into JPEG.
+        let types = [UTType.jpeg, .heic, .heif, .png].map(\.identifier)
+        guard let original = resources.first(where: { $0.type == .photo }),
+              types.contains(original.uniformTypeIdentifier) else {
+            return .skip("RAW·ProRAW 및 기타 형식 원본은 화질 손실 없이 저장할 수 없어 지원하지 않아요.")
         }
 
         let input = try await PhotoRequests.input(for: asset, network: true, canHandle: {
@@ -84,11 +88,29 @@ enum PhotoEditingService {
         let version = action == .undoFlip && !resumed ? FlipAdjustment.legacyVersion : FlipAdjustment.version
         guard let inputURL = input.fullSizeImageURL else { throw PhotoError.input }
         let output = PHContentEditingOutput(contentEditingInput: input)
-        let pending = PendingEdit(asset: asset, output: output)
-        guard let renderedURL = pending.renderedURL else { throw PhotoError.output }
-        try withExtendedLifetime(input) {
-            try renderer.render(input: inputURL, orientation: input.fullSizeImageOrientation,
-                                output: renderedURL, quality: quality, mirrorPixels: mirrorPixels)
+        let pending: PendingEdit
+        if isLive {
+            guard input.livePhoto != nil else { throw PhotoError.input }
+            try await renderLive(input: input, output: output, asset: asset, mirror: mirrorPixels)
+            pending = PendingEdit(asset: asset, output: output)
+        } else {
+            var type = ImageTransformService.preferredType(of: inputURL)
+            let renderedURL: URL
+            if output.supportedRenderedContentTypes.contains(type) {
+                renderedURL = try output.renderedContentURL(for: type)
+            } else {
+                type = .jpeg
+                renderedURL = output.renderedContentURL
+            }
+            pending = PendingEdit(asset: asset, output: output, renderedURL: renderedURL)
+            do {
+                try withExtendedLifetime(input) {
+                    try renderer.render(input: inputURL, orientation: input.fullSizeImageOrientation,
+                                        output: renderedURL, quality: quality, mirrorPixels: mirrorPixels, as: type)
+                }
+            } catch PhotoError.unsupported(let reason) {
+                return .skip(reason)
+            }
         }
         try Task.checkCancellation()
         output.adjustmentData = PHAdjustmentData(
@@ -96,6 +118,38 @@ enum PhotoEditingService {
             data: try JSONEncoder().encode(FlipAdjustment(mirrored: action == .flip))
         )
         return .ready(pending)
+    }
+
+    static let liveConsentReason = "Live Photo는 ‘Live Photo 포함’을 켜야 반전해요. 움직임은 유지되지만 편집본의 HDR 밝기는 줄 수 있어요."
+
+    // Frames may arrive in stored (rotated) orientation, where a display-space mirror is a vertical flip.
+    static func liveFrame(_ image: CIImage, displayIsPortrait: Bool) -> CIImage {
+        let bounds = image.extent
+        let rotated = (bounds.height > bounds.width) != displayIsPortrait && bounds.height != bounds.width
+        let flip = rotated
+            ? CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.minY + bounds.maxY)
+            : CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: bounds.minX + bounds.maxX, ty: 0)
+        return image.transformed(by: flip)
+    }
+
+    private static func renderLive(input: PHContentEditingInput, output: PHContentEditingOutput,
+                                   asset: PHAsset, mirror: Bool) async throws {
+        guard let context = PHLivePhotoEditingContext(livePhotoEditingInput: input) else { throw PhotoError.input }
+        let portrait = asset.pixelHeight > asset.pixelWidth
+        context.frameProcessor = { frame, _ in
+            mirror ? liveFrame(frame.image, displayIsPortrait: portrait) : frame.image
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                context.saveLivePhoto(to: output, options: nil) { success, error in
+                    if success { continuation.resume() }
+                    else { continuation.resume(throwing: PhotoError.fromPhotos(error, fallback: .output)) }
+                }
+            }
+        } onCancel: {
+            context.cancel()
+        }
+        withExtendedLifetime(context) {}
     }
 
     static func commit(_ staged: [(String, PendingEdit)]) async -> [String: BatchOutcome] {
@@ -122,23 +176,34 @@ enum PhotoEditingService {
         }
         let submitted = changes
         // Once submitted, wait for the authoritative transaction result even if cancelled.
-        let outcome: BatchOutcome = await withCheckedContinuation { continuation in
+        var result = await perform(submitted)
+        // One rejected output fails its whole transaction, so find the culprit unless the user said no.
+        if submitted.count > 1, let error = result.error as NSError?,
+           !(error.domain == PHPhotosErrorDomain && error.code == PHPhotosError.Code.userCancelled.rawValue) {
+            for change in submitted {
+                result = await perform([change])
+                outcomes[change.0.localIdentifier] = result.outcome
+            }
+        } else {
+            for (asset, _) in submitted { outcomes[asset.localIdentifier] = result.outcome }
+        }
+        // Keep PhotoKit's staged output files alive through the completion handler.
+        withExtendedLifetime(staged) {}
+        return outcomes
+    }
+
+    private static func perform(_ changes: [(PHAsset, PHContentEditingOutput?)]) async -> (outcome: BatchOutcome, error: Error?) {
+        await withCheckedContinuation { continuation in
             PHPhotoLibrary.shared().performChanges {
-                for (asset, output) in submitted {
+                for (asset, output) in changes {
                     let request = PHAssetChangeRequest(for: asset)
                     if let output { request.contentEditingOutput = output }
                     else { request.revertAssetContentToOriginal() }
                 }
             } completionHandler: { success, error in
                 let outcome: BatchOutcome = success ? .success : .failed(PhotoError.fromPhotos(error, fallback: .commit).localizedDescription)
-                continuation.resume(returning: outcome)
+                continuation.resume(returning: (outcome, success ? nil : error))
             }
         }
-        // Keep PhotoKit's staged output files alive through the completion handler.
-        withExtendedLifetime(staged) {}
-        for (asset, _) in submitted {
-            outcomes[asset.localIdentifier] = outcome
-        }
-        return outcomes
     }
 }

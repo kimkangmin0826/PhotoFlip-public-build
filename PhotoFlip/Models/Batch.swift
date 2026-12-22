@@ -82,6 +82,35 @@ struct BatchReport: Sendable {
     }
 }
 
+// One drag is always recomputed from the selection at its start, so reversing shrinks the range.
+struct DragSelection {
+    let base: [String]
+    let anchor: Int
+    let selects: Bool
+
+    func order(to current: Int, ids: [String]) -> [String] {
+        let range = ids[min(anchor, current)...max(anchor, current)]
+        guard selects else {
+            let removed = Set(range)
+            return base.filter { !removed.contains($0) }
+        }
+        var seen = Set(base)
+        let added = current < anchor ? Array(range.reversed()) : Array(range)
+        return base + added.filter { seen.insert($0).inserted }
+    }
+}
+
+enum GridHit {
+    // Maps any point (tile, gap, date header, margin) to the item reached in reading order.
+    static func index(at point: CGPoint, in frames: [(index: Int, frame: CGRect)]) -> Int? {
+        let row = frames.filter { $0.frame.minY <= point.y && point.y <= $0.frame.maxY }
+        if !row.isEmpty {
+            return row.filter { $0.frame.minX <= point.x }.map(\.index).max() ?? row.map(\.index).min()
+        }
+        return frames.filter { $0.frame.maxY < point.y }.map(\.index).max() ?? frames.map(\.index).min()
+    }
+}
+
 enum Preparation<Value> {
     case ready(Value), skip(String)
 }

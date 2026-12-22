@@ -16,6 +16,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     @Published private(set) var albums: [PHAssetCollection] = []
     @Published private(set) var selected: Set<String> = []
     @Published private(set) var revision = 0
+    @Published private(set) var gridVersion = 0
     @Published private(set) var working = false
     @Published private(set) var cancelling = false
     @Published private(set) var processed = 0
@@ -27,7 +28,8 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     private(set) var albumID: String?
     private(set) var newestFirst = true
     private var orderedIDs: [String] = []
-    private var indexByID: [String: Int] = [:]
+    private var drag: DragSelection?
+    private var lastRun: (action: EditAction, quality: Double)?
     private var selectedOrder: [String] = []
     private var work: Task<BatchReport, Never>?
     private var refreshTask: Task<Void, Never>?
@@ -76,7 +78,8 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
             selectedOrder = []
             days = []
             orderedIDs = []
-            indexByID = [:]
+            drag = nil
+            gridVersion += 1
         } else {
             let collections = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
             var list: [PHAssetCollection] = []
@@ -129,7 +132,8 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
         }
         days = groups
         orderedIDs = ids
-        indexByID = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+        drag = nil
+        gridVersion += 1
     }
 
     func setSelected(_ ids: some Sequence<String>, to value: Bool) {
@@ -147,10 +151,22 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     func selectAll() { setSelected(orderedIDs, to: true) }
     func clearSelection() { selected = []; selectedOrder = [] }
 
-    func selectRange(from: String, to: String, value: Bool) {
-        guard let a = indexByID[from], let b = indexByID[to] else { return }
-        setSelected(orderedIDs[min(a, b)...max(a, b)], to: value)
+    // Indexes are positions in the visible grid, counted across date groups.
+    func beginDrag(at index: Int) {
+        guard orderedIDs.indices.contains(index) else { return }
+        drag = DragSelection(base: selectedOrder, anchor: index, selects: !selected.contains(orderedIDs[index]))
+        updateDrag(to: index)
     }
+
+    func updateDrag(to index: Int) {
+        guard let drag, orderedIDs.indices.contains(index) else { return }
+        let order = drag.order(to: index, ids: orderedIDs)
+        guard order != selectedOrder else { return }
+        selectedOrder = order
+        selected = Set(order)
+    }
+
+    func endDrag() { drag = nil }
 
     func selectedAssets() -> [PHAsset] {
         let result = PHAsset.fetchAssets(withLocalIdentifiers: selectedOrder, options: nil)
@@ -185,8 +201,23 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
         }
     }
 
-    func run(action: EditAction, ids: [String], quality: Double) {
+    var retryableIDs: [String] {
+        report?.entries.compactMap { entry in
+            switch entry.outcome {
+            case .failed, .skipped: entry.id
+            case .success, .cancelled: nil
+            }
+        } ?? []
+    }
+
+    func retry(includeLive: Bool) {
+        guard let lastRun else { return }
+        run(action: lastRun.action, ids: retryableIDs, quality: lastRun.quality, includeLive: includeLive)
+    }
+
+    func run(action: EditAction, ids: [String], quality: Double, includeLive: Bool) {
         guard !working, hasAccess, !ids.isEmpty else { return }
+        lastRun = (action, quality)
         working = true
         cancelling = false
         total = ids.count
@@ -208,7 +239,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
                     await self?.beginInput(token)
                     defer { Task { @MainActor [weak self] in self?.endInput(token) } }
                     return try await PhotoEditingService.prepare(
-                        id: id, action: action, quality: quality, renderer: renderer
+                        id: id, action: action, quality: quality, renderer: renderer, includeLive: includeLive
                     ) { [weak self] fraction in
                         Task { @MainActor in self?.updateDownload(fraction, token: token) }
                     }

@@ -78,4 +78,96 @@ final class ImageTransformTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
     }
 
+    func testPNGAndHEICKeepTheirFormatAndAreMirrored() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for (type, name) in [(UTType.png, "png"), (UTType.heic, "heic")] {
+            let source = directory.appendingPathComponent("in.\(name)")
+            let output = directory.appendingPathComponent("out.\(name)")
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(source as CFURL, type.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try halves(), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            XCTAssertEqual(ImageTransformService.preferredType(of: source), type)
+            try ImageTransformService().render(input: source, orientation: 1, output: output, quality: 0.98, as: type)
+            XCTAssertEqual(ImageTransformService.preferredType(of: output), type)
+            let saved = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(saved, 0, nil))
+            XCTAssertLessThan(try red(image, x: 10), 60, name)
+            XCTAssertGreaterThan(try red(image, x: 80), 200, name)
+        }
+    }
+
+    func testHDRGainMapSurvivesAndIsMirrored() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("hdr.heic")
+        let output = directory.appendingPathComponent("out.heic")
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let base = CIImage(cgImage: try halves())
+        let gain = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: 0, width: 24, height: 32))
+            .composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 48, height: 32)))
+        try CIContext().writeHEIFRepresentation(of: base, to: source, format: .RGBA8, colorSpace: space,
+                                                options: [.hdrGainMapImage: gain])
+        let original = try XCTUnwrap(CGImageSourceCreateWithURL(source as CFURL, nil))
+        XCTAssertTrue(ImageTransformService.auxiliaryKinds(of: original).contains("HDR"), "fixture has no gain map")
+        try ImageTransformService().render(input: source, orientation: 1, output: output, quality: 0.98, as: .heic)
+        let saved = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        XCTAssertTrue(ImageTransformService.auxiliaryKinds(of: saved).contains("HDR"))
+        let map = try XCTUnwrap(CIImage(contentsOf: output, options: [.auxiliaryHDRGainMap: true]))
+        let rendered = try XCTUnwrap(CIContext().createCGImage(map, from: map.extent))
+        XCTAssertGreaterThan(try red(rendered, x: rendered.width - 4), try red(rendered, x: 4))
+    }
+
+    func testLiveFrameMirrorsStoredRotatedFramesInDisplaySpace() throws {
+        func color(_ red: CGFloat, _ blue: CGFloat, _ rect: CGRect) -> CIImage {
+            CIImage(color: CIColor(red: red, green: 0, blue: blue)).cropped(to: rect)
+        }
+        func redAt(_ image: CIImage, x: Int, y: Int) throws -> UInt8 {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            CIContext().render(image, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: x, y: y, width: 1, height: 1),
+                               format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+            return pixel[0]
+        }
+        let leftRed = color(1, 0, CGRect(x: 0, y: 0, width: 20, height: 30))
+            .composited(over: color(0, 1, CGRect(x: 0, y: 0, width: 40, height: 30)))
+        let upright = PhotoEditingService.liveFrame(leftRed, displayIsPortrait: false)
+        XCTAssertLessThan(try redAt(upright, x: 5, y: 15), 60)
+        XCTAssertGreaterThan(try redAt(upright, x: 35, y: 15), 200)
+        // A landscape frame of a portrait photo is stored rotated: the display mirror is a vertical flip.
+        let bottomRed = color(1, 0, CGRect(x: 0, y: 0, width: 40, height: 15))
+            .composited(over: color(0, 1, CGRect(x: 0, y: 0, width: 40, height: 30)))
+        let rotated = PhotoEditingService.liveFrame(bottomRed, displayIsPortrait: true)
+        XCTAssertLessThan(try redAt(rotated, x: 20, y: 5), 60)
+        XCTAssertGreaterThan(try redAt(rotated, x: 20, y: 25), 200)
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    // Left half red, right half blue.
+    private func halves() throws -> CGImage {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        canvas.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: 48, height: 64))
+        canvas.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        canvas.fill(CGRect(x: 48, y: 0, width: 48, height: 64))
+        return try XCTUnwrap(canvas.makeImage())
+    }
+
+    private func red(_ image: CGImage, x: Int) throws -> UInt8 {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let sample = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: image.height / 2, width: 1, height: 1)))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { buffer in
+            let canvas = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            canvas.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return pixel[0]
+    }
 }

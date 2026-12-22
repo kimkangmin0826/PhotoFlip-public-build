@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
@@ -99,6 +100,123 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         #endif
     }
 
+    func testPNGScreenshotAndLivePhotoFlipInPlace() async throws {
+        #if targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {
+            throw XCTSkip("별도 테스트 시뮬레이터에서 PHOTOFLIP_LIBRARY_TEST=1을 설정하세요.")
+        }
+        let jpeg = try XCTUnwrap(CGImageSourceCreateWithData(try fixtureJPEG() as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(jpeg, 0, nil))
+        let png = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let screenshot = try await create { $0.addResource(with: .photo, data: png as Data, options: nil) }
+        let count = PHAsset.fetchAssets(with: nil).count
+
+        let flipped = try await edit(screenshot, action: .flip)
+        XCTAssertEqual(flipped, .success)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(screenshot), network: false), red: false)
+        let undone = try await edit(screenshot, action: .undoFlip)
+        XCTAssertEqual(undone, .success)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(screenshot), network: false), red: true)
+        XCTAssertEqual(PHAsset.fetchAssets(with: nil).count, count)
+
+        let pair = try await livePhotoFiles(image)
+        let live = try await create {
+            $0.addResource(with: .photo, fileURL: pair.photo, options: nil)
+            $0.addResource(with: .pairedVideo, fileURL: pair.video, options: nil)
+        }
+        XCTAssertTrue(try asset(live).mediaSubtypes.contains(.photoLive), "fixture is not a Live Photo")
+        let refused = try await edit(live, action: .flip)
+        XCTAssertEqual(refused, .skipped(PhotoEditingService.liveConsentReason))
+        let consented = try await edit(live, action: .flip, includeLive: true)
+        XCTAssertEqual(consented, .success)
+        let edited = try asset(live)
+        XCTAssertEqual(edited.localIdentifier, live)
+        XCTAssertTrue(edited.mediaSubtypes.contains(.photoLive))
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: edited, network: false), red: false)
+        let restored = try await edit(live, action: .restoreOriginal)
+        XCTAssertEqual(restored, .success)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(live), network: false), red: true)
+        #else
+        throw XCTSkip("이 테스트는 격리된 시뮬레이터에서만 실행합니다.")
+        #endif
+    }
+
+    private func create(_ add: @escaping (PHAssetCreationRequest) -> Void) async throws -> String {
+        var identifier: String?
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            add(request)
+            identifier = request.placeholderForCreatedAsset?.localIdentifier
+        }
+        return try XCTUnwrap(identifier)
+    }
+
+    // A still and a movie that share one content identifier form a Live Photo.
+    private func livePhotoFiles(_ image: CGImage) async throws -> (photo: URL, video: URL) {
+        let identifier = UUID().uuidString
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(identifier)
+        let photo = base.appendingPathExtension("jpg")
+        let video = base.appendingPathExtension("mov")
+        let still = try XCTUnwrap(CGImageDestinationCreateWithURL(photo as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(still, image, [kCGImagePropertyMakerAppleDictionary: ["17": identifier]] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(still))
+
+        let writer = try AVAssetWriter(outputURL: video, fileType: .mov)
+        let content = AVMutableMetadataItem()
+        content.keySpace = .quickTimeMetadata
+        content.key = "com.apple.quicktime.content.identifier" as NSString
+        content.value = identifier as NSString
+        content.dataType = "com.apple.metadata.datatype.UTF-8"
+        writer.metadata = [content]
+
+        let track = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: image.width, AVVideoHeightKey: image.height
+        ])
+        let pixels = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: track, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+            kCVPixelBufferWidthKey as String: image.width, kCVPixelBufferHeightKey as String: image.height
+        ])
+        let timeKey = "com.apple.quicktime.still-image-time"
+        var description: CMFormatDescription?
+        CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
+            allocator: kCFAllocatorDefault, metadataType: kCMMetadataFormatType_Boxed,
+            metadataSpecifications: [[
+                kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String: "mdta/" + timeKey,
+                kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType as String: "com.apple.metadata.datatype.int8"
+            ]] as CFArray, formatDescriptionOut: &description)
+        let timed = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: description)
+        let marker = AVAssetWriterInputMetadataAdaptor(assetWriterInput: timed)
+        writer.add(track)
+        writer.add(timed)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+
+        let item = AVMutableMetadataItem()
+        item.keySpace = .quickTimeMetadata
+        item.key = timeKey as NSString
+        item.value = 0 as NSNumber
+        item.dataType = "com.apple.metadata.datatype.int8"
+        XCTAssertTrue(marker.append(AVTimedMetadataGroup(
+            items: [item], timeRange: CMTimeRange(start: CMTime(value: 15, timescale: 30), duration: CMTime(value: 1, timescale: 30)))))
+
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(pixels.pixelBufferPool), &buffer)
+        let frame = try XCTUnwrap(buffer)
+        CIContext().render(CIImage(cgImage: image), to: frame)
+        for number in 0..<30 {
+            while !track.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(pixels.append(frame, withPresentationTime: CMTime(value: CMTimeValue(number), timescale: 30)))
+        }
+        track.markAsFinished()
+        timed.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        return (photo, video)
+    }
+
     // Photos only reports adjustment data when canHandleAdjustmentData accepts it.
     private func adjustmentData(_ id: String) async throws -> PHAdjustmentData? {
         try await PhotoRequests.input(for: asset(id), network: false, canHandle: { _ in true }).adjustmentData
@@ -114,9 +232,10 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         return result
     }
 
-    private func edit(_ id: String, action: EditAction) async throws -> BatchOutcome {
+    private func edit(_ id: String, action: EditAction, includeLive: Bool = false) async throws -> BatchOutcome {
         switch try await PhotoEditingService.prepare(id: id, action: action, quality: 0.98,
-                                                    renderer: ImageTransformService(), progress: { _ in }) {
+                                                    renderer: ImageTransformService(), includeLive: includeLive,
+                                                    progress: { _ in }) {
         case .ready(let staged):
             let outcomes = await PhotoEditingService.commit([(id, staged)])
             return try XCTUnwrap(outcomes[id])

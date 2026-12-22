@@ -62,6 +62,10 @@
 			isa = PBXBuildFile;
 			fileRef = 168AEAAD7D269FEA7D8B6929;
 		};
+		AA11BB22CC33DD44EE550001 /* build PhotoFlip/Views/PhotoGrid.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AA11BB22CC33DD44EE550002;
+		};
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -193,6 +197,12 @@
 			path = PhotoFlipUITests.xctest;
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
+		AA11BB22CC33DD44EE550002 /* file PhotoFlip/Views/PhotoGrid.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = PhotoGrid.swift;
+			sourceTree = "<group>";
+		};
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -252,6 +262,7 @@
 			children = (
 				262E5590134D9A66E8E45BC2,
 				2E6BF56F3855EB37BAFCD865,
+				AA11BB22CC33DD44EE550002,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -451,6 +462,7 @@
 				F1E434BEDBB93597BA70547D,
 				256D21FC80076A1DEDB52E79,
 				701A84648C927BE178722025,
+				AA11BB22CC33DD44EE550001,
 			);
 			buildActionMask = 2147483647;
 			runOnlyForDeploymentPostprocessing = 0;
@@ -492,12 +504,12 @@
 		BE9AB54C25AA0AB257C9F9A2 /* PhotoFlipDebug */ = {
 			isa = XCBuildConfiguration;
 			name = Debug;
-			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 2; MARKETING_VERSION = 1.1.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
 		};
 		CB156A67500C1CF43497A95E /* PhotoFlipRelease */ = {
 			isa = XCBuildConfiguration;
 			name = Release;
-			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 1; MARKETING_VERSION = 1.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 2; MARKETING_VERSION = 1.1.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
 		};
 		05476B9AF962ACBD151DA307 /* PhotoFlipTestsDebug */ = {
 			isa = XCBuildConfiguration;
