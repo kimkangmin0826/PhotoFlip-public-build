@@ -118,6 +118,24 @@ final class ImageTransformTests: XCTestCase {
         XCTAssertGreaterThan(try red(rendered, x: rendered.width - 4), try red(rendered, x: 4))
     }
 
+    func testMirroredOrientationMatchesMirroringThePixels() throws {
+        let base = CIImage(cgImage: try halves())
+        for number in 1...8 {
+            let orientation = try XCTUnwrap(CGImagePropertyOrientation(rawValue: UInt32(number)))
+            let direct = ImageTransformService.mirrored(base, orientation: orientation)
+            let tagged = base.oriented(ImageTransformService.mirroredOrientation(orientation))
+            XCTAssertEqual(direct.extent.size, tagged.extent.size)
+            let context = CIContext()
+            for point in [CGPoint(x: 4, y: 4), CGPoint(x: direct.extent.width - 4, y: direct.extent.height - 4)] {
+                var first = [UInt8](repeating: 0, count: 4)
+                var second = first
+                context.render(direct, toBitmap: &first, rowBytes: 4, bounds: CGRect(origin: CGPoint(x: direct.extent.minX + point.x, y: direct.extent.minY + point.y), size: CGSize(width: 1, height: 1)), format: .RGBA8, colorSpace: nil)
+                context.render(tagged, toBitmap: &second, rowBytes: 4, bounds: CGRect(origin: CGPoint(x: tagged.extent.minX + point.x, y: tagged.extent.minY + point.y), size: CGSize(width: 1, height: 1)), format: .RGBA8, colorSpace: nil)
+                XCTAssertEqual(first, second, "EXIF \(number)")
+            }
+        }
+    }
+
     func testLiveFrameMirrorsStoredRotatedFramesInDisplaySpace() throws {
         func color(_ red: CGFloat, _ blue: CGFloat, _ rect: CGRect) -> CIImage {
             CIImage(color: CIColor(red: red, green: 0, blue: blue)).cropped(to: rect)
@@ -130,13 +148,13 @@ final class ImageTransformTests: XCTestCase {
         }
         let leftRed = color(1, 0, CGRect(x: 0, y: 0, width: 20, height: 30))
             .composited(over: color(0, 1, CGRect(x: 0, y: 0, width: 40, height: 30)))
-        let upright = PhotoEditingService.liveFrame(leftRed, displayIsPortrait: false)
+        let upright = PhotoEditingService.liveFrame(leftRed, displayIsPortrait: false, orientation: .up)
         XCTAssertLessThan(try redAt(upright, x: 5, y: 15), 60)
         XCTAssertGreaterThan(try redAt(upright, x: 35, y: 15), 200)
         // A landscape frame of a portrait photo is stored rotated: the display mirror is a vertical flip.
         let bottomRed = color(1, 0, CGRect(x: 0, y: 0, width: 40, height: 15))
             .composited(over: color(0, 1, CGRect(x: 0, y: 0, width: 40, height: 30)))
-        let rotated = PhotoEditingService.liveFrame(bottomRed, displayIsPortrait: true)
+        let rotated = PhotoEditingService.liveFrame(bottomRed, displayIsPortrait: true, orientation: .right)
         XCTAssertLessThan(try redAt(rotated, x: 20, y: 5), 60)
         XCTAssertGreaterThan(try redAt(rotated, x: 20, y: 25), 200)
     }

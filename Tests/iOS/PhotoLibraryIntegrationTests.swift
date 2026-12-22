@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
@@ -108,7 +109,7 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         let jpeg = try XCTUnwrap(CGImageSourceCreateWithData(try fixtureJPEG() as CFData, nil))
         let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(jpeg, 0, nil))
         let png = NSMutableData()
-        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil))
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(png as CFMutableData, UTType.png.identifier as CFString, 1, nil))
         CGImageDestinationAddImage(destination, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         let screenshot = try await create { $0.addResource(with: .photo, data: png as Data, options: nil) }
@@ -161,7 +162,7 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         let photo = base.appendingPathExtension("jpg")
         let video = base.appendingPathExtension("mov")
         let still = try XCTUnwrap(CGImageDestinationCreateWithURL(photo as CFURL, UTType.jpeg.identifier as CFString, 1, nil))
-        CGImageDestinationAddImage(still, image, [kCGImagePropertyMakerAppleDictionary: ["17": identifier]] as CFDictionary)
+        CGImageDestinationAddImage(still, image, [kCGImagePropertyMakerAppleDictionary as String: ["17": identifier]] as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(still))
 
         let writer = try AVAssetWriter(outputURL: video, fileType: .mov)

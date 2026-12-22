@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import Foundation
 import ImageIO
@@ -27,6 +28,22 @@ final class ImageTransformService {
         ]
         if #available(iOS 18, *) { types.append(("HDR", kCGImageAuxiliaryDataTypeISOGainMap)) }
         return Set(types.filter { CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, $0.1) != nil }.map { $0.0 })
+    }
+
+    // The EXIF value that shows the same stored pixels mirrored left to right.
+    static func mirroredOrientation(_ orientation: CGImagePropertyOrientation) -> CGImagePropertyOrientation {
+        let pairs: [UInt32] = [2, 1, 4, 3, 6, 5, 8, 7]
+        return CGImagePropertyOrientation(rawValue: pairs[Int(orientation.rawValue) - 1]) ?? orientation
+    }
+
+    // A colour gain map would be flattened to monochrome; only the single channel form is safe to rewrite.
+    private static func hasColourOnlyGainMap(_ source: CGImageSource) -> Bool {
+        guard #available(iOS 18, *),
+              CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) == nil,
+              let info = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) as? [String: Any],
+              let description = info[kCGImageAuxiliaryDataInfoDataDescription as String] as? [String: Any],
+              let format = (description["PixelFormat"] as? NSNumber)?.uint32Value else { return false }
+        return format != 0x4C303038 // 'L008'
     }
 
     // Keeps the container of the input so that PNG stays lossless and HEIC stays HEIC.
@@ -71,6 +88,9 @@ final class ImageTransformService {
                   let imageSpace = image.colorSpace,
                   let primary = CIImage(contentsOf: input) else { throw PhotoError.input }
             let deep = image.bitsPerComponent > 8
+            if Self.hasColourOnlyGainMap(source) {
+                throw PhotoError.unsupported("컬러 HDR 게인 맵은 그대로 보존할 수 없어 지원하지 않아요.")
+            }
             if #available(iOS 18, *), image.contentHeadroom > 1, !kinds.contains("HDR") {
                 throw PhotoError.unsupported("게인 맵이 없는 HDR 사진은 밝기를 보존할 수 없어 지원하지 않아요.")
             }
@@ -103,8 +123,7 @@ final class ImageTransformService {
                 options[CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)] = quality
             }
             var auxiliary: [(CIImageOption, CIImageRepresentationOption, String)] = [
-                (.auxiliaryHDRGainMap, .hdrGainMapImage, "HDR"), (.auxiliaryDepth, .depthImage, "depth"),
-                (.auxiliaryDisparity, .disparityImage, "disparity"),
+                (.auxiliaryHDRGainMap, .hdrGainMapImage, "HDR"),
                 (.auxiliaryPortraitEffectsMatte, .portraitEffectsMatteImage, "portrait"),
                 (.auxiliarySemanticSegmentationHairMatte, .semanticSegmentationHairMatteImage, "hair"),
                 (.auxiliarySemanticSegmentationSkinMatte, .semanticSegmentationSkinMatteImage, "skin"),
@@ -112,6 +131,13 @@ final class ImageTransformService {
                 (.auxiliarySemanticSegmentationGlassesMatte, .semanticSegmentationGlassesMatteImage, "glasses")
             ]
             auxiliary.append((.auxiliarySemanticSegmentationSkyMatte, .semanticSegmentationSkyMatteImage, "sky"))
+            // AVDepthData rotates and mirrors the camera calibration together with the depth pixels.
+            for type in [kCGImageAuxiliaryDataTypeDepth, kCGImageAuxiliaryDataTypeDisparity] {
+                guard let info = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, type) as? [AnyHashable: Any] else { continue }
+                let depth = try AVDepthData(fromDictionaryRepresentation: info)
+                options[.avDepthData] = depth.applyingExifOrientation(
+                    mirrorPixels ? Self.mirroredOrientation(orientation) : orientation)
+            }
             for (read, write, kind) in auxiliary where kinds.contains(kind) {
                 if let extra = CIImage(contentsOf: input, options: [read: true]) { options[write] = place(extra) }
             }

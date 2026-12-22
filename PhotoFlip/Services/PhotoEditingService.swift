@@ -54,7 +54,7 @@ enum PhotoEditingService {
         }
 
         let isLive = asset.mediaSubtypes.contains(.photoLive)
-        if isLive && action == .flip && !includeLive {
+        if isLive && action != .restoreOriginal && !includeLive {
             return .skip(liveConsentReason)
         }
         // RAW+JPEG keeps the RAW file untouched; a RAW-only original would have to be developed into JPEG.
@@ -123,9 +123,13 @@ enum PhotoEditingService {
     static let liveConsentReason = "Live Photo는 ‘Live Photo 포함’을 켜야 반전해요. 움직임은 유지되지만 편집본의 HDR 밝기는 줄 수 있어요."
 
     // Frames may arrive in stored (rotated) orientation, where a display-space mirror is a vertical flip.
-    static func liveFrame(_ image: CIImage, displayIsPortrait: Bool) -> CIImage {
+    static func liveFrame(_ image: CIImage, displayIsPortrait: Bool,
+                          orientation: CGImagePropertyOrientation) -> CIImage {
         let bounds = image.extent
-        let rotated = (bounds.height > bounds.width) != displayIsPortrait && bounds.height != bounds.width
+        // A square frame has no aspect to compare, so only the declared orientation can tell.
+        let rotated = bounds.height == bounds.width
+            ? orientation.rawValue >= 5
+            : (bounds.height > bounds.width) != displayIsPortrait
         let flip = rotated
             ? CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.minY + bounds.maxY)
             : CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: bounds.minX + bounds.maxX, ty: 0)
@@ -136,8 +140,9 @@ enum PhotoEditingService {
                                    asset: PHAsset, mirror: Bool) async throws {
         guard let context = PHLivePhotoEditingContext(livePhotoEditingInput: input) else { throw PhotoError.input }
         let portrait = asset.pixelHeight > asset.pixelWidth
+        let orientation = context.orientation
         context.frameProcessor = { frame, _ in
-            mirror ? liveFrame(frame.image, displayIsPortrait: portrait) : frame.image
+            mirror ? liveFrame(frame.image, displayIsPortrait: portrait, orientation: orientation) : frame.image
         }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

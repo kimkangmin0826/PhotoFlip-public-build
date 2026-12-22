@@ -30,7 +30,7 @@ def build(ipa, repo, previous, out, notes):
     name = f"PhotoFlip-{version}.ipa"
     shutil.copyfile(ipa, out / name)
     digest = hashlib.sha256((out / name).read_bytes()).hexdigest()
-    (out / f"{name}.sha256").write_text(f"{digest}  {name}\\n")
+    (out / f"{name}.sha256").write_text(f"{digest}  {name}\n")
     latest = {
         "version": version,
         "buildVersion": build_number,

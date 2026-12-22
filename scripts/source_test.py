@@ -1,3 +1,4 @@
+import hashlib
 import json
 import plistlib
 import tempfile
@@ -31,6 +32,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert [v["version"] for v in versions] == ["1.1.1", "1.1.0"]
     assert versions[0]["size"] == (root / "two/PhotoFlip-1.1.1.ipa").stat().st_size
     assert versions[0]["downloadURL"].endswith("/v1.1.1/PhotoFlip-1.1.1.ipa")
+    digest = hashlib.sha256((root / "two/PhotoFlip-1.1.1.ipa").read_bytes()).hexdigest()
+    assert (root / "two/PhotoFlip-1.1.1.ipa.sha256").read_text() == f"{digest}  PhotoFlip-1.1.1.ipa\n"
     assert refused(root / "a.ipa", "o/r", root / "two/apps.json", root / "x", "old")
     assert refused(ipa(root / "c.ipa", "1.2"), "o/r", root / "none.json", root / "x", "two parts")
     assert refused(ipa(root / "d.ipa", "1.2.0", "other"), "o/r", root / "none.json", root / "x", "bundle")

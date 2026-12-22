@@ -40,14 +40,14 @@ struct PhotoGrid: UIViewRepresentable {
             let view = UICollectionView(frame: .zero, collectionViewLayout: layout())
             view.backgroundColor = .clear
             view.accessibilityIdentifier = "photo-grid"
-            cell = .init { [unowned self] cell, _, asset in
+            cell = UICollectionView.CellRegistration<UICollectionViewCell, PHAsset> { [unowned self] cell, _, asset in
                 let selected = grid.selected.contains(asset.localIdentifier)
                 cell.contentConfiguration = UIHostingConfiguration {
                     PhotoTile(asset: asset, selected: selected, library: grid.library).id(asset.localIdentifier)
                 }
                 .margins(.all, 0)
             }
-            header = .init(elementKind: UICollectionView.elementKindSectionHeader) { [unowned self] cell, _, path in
+            header = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(elementKind: UICollectionView.elementKindSectionHeader) { [unowned self] cell, _, path in
                 let day = grid.days[path.section].day
                 cell.contentConfiguration = UIHostingConfiguration {
                     Group {

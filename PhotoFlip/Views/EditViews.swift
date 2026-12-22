@@ -46,7 +46,7 @@ struct ReviewView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
                         .background(Princess.blush, in: RoundedRectangle(cornerRadius: 14))
-                    if (action == .flip || action == nil) && assets.contains(where: { $0.mediaSubtypes.contains(.photoLive) }) {
+                    if action != .restoreOriginal && assets.contains(where: { $0.mediaSubtypes.contains(.photoLive) }) {
                         LiveToggle(isOn: $includeLive)
                     }
                     if let action {
