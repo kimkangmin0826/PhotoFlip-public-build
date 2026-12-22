@@ -82,4 +82,44 @@ final class PhotoFlipUITests: XCTestCase {
         expect(0)
         #endif
     }
+
+    // CI seeds 60 photos first, so the grid is longer than the screen.
+    func testHoldingAtEdgeScrollsAndSelects() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        let photos = grid.cells.matching(identifier: "photo-cell")
+        XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
+        app.buttons["연속 선택 켜기"].tap()
+        XCTAssertTrue(app.buttons["연속 선택 끄기"].waitForExistence(timeout: 5))
+
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { origin.withOffset(CGVector(dx: x, dy: y)) }
+        func selected() -> Int {
+            let label = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '선택 '")).firstMatch.label
+            return Int(label.filter(\.isNumber)) ?? -1
+        }
+        func shownFrames() -> [CGRect] {
+            photos.allElementsBoundByIndex.map(\.frame)
+                .filter { grid.frame.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+                .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+        }
+        func dragAndHold(from tile: CGRect, toY y: CGFloat) {
+            point(tile.midX, tile.midY).press(forDuration: 0.05, thenDragTo: point(grid.frame.maxX - 30, y),
+                                              withVelocity: .default, thenHoldForDuration: 3)
+        }
+
+        let before = shownFrames()
+        dragAndHold(from: before[0], toY: grid.frame.maxY - 8)
+        let downward = selected()
+        XCTAssertGreaterThan(downward, before.count, "holding at the bottom edge did not scroll and select")
+
+        // From the far end, holding at the top edge scrolls back and removes the same stroke.
+        let after = shownFrames()
+        dragAndHold(from: after[after.count - 1], toY: grid.frame.minY + 8)
+        XCTAssertLessThan(selected(), downward - before.count, "holding at the top edge did not scroll and deselect")
+        #endif
+    }
 }

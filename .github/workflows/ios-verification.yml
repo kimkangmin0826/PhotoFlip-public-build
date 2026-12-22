@@ -84,6 +84,20 @@ jobs:
           test_plan="$(find "$RUNNER_TEMP/photoflip-tests/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
           test -f "$test_plan"
           mkdir -p "$RUNNER_TEMP/photoflip-artifacts"
+          # Enough synthetic photos for the drag tests to need scrolling.
+          seed="$(mktemp -d)"
+          python3 - "$seed" <<'PY'
+          import struct, sys, zlib
+          def chunk(kind, data):
+              return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+          for number in range(60):
+              row = b"\x00" + bytes((number * 4, 90, 180)) * 64
+              png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(row * 64)) + chunk(b"IEND", b""))
+              with open(f"{sys.argv[1]}/seed{number:02}.png", "wb") as file:
+                  file.write(png)
+          PY
+          xcrun simctl addmedia "$DEVICE_ID" "$seed"/*.png
           results="$RUNNER_TEMP/photoflip-artifacts"
           status=0
           # Both suites always run, so one failure does not hide the other results.
@@ -120,6 +134,7 @@ jobs:
               "testSettingsShowsAppVersionAndPrivacy",
               "testGrantFullPhotoLibraryAccess",
               "testSelectionBarSitsBelowGridAndDragSelects",
+              "testHoldingAtEdgeScrollsAndSelects",
               "testPNGScreenshotAndLivePhotoFlipInPlace",
               "testPNGAndHEICKeepTheirFormatAndAreMirrored",
               "testHDRGainMapSurvivesAndIsMirrored",
