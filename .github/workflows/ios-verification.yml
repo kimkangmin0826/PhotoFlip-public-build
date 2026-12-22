@@ -3,6 +3,11 @@ name: iOS verification
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: '무료 표준 macOS 러너'
+        type: choice
+        options: [macos-26, macos-15, macos-15-intel]
+        default: macos-26
       package_ipa:
         description: '테스트가 통과하면 Windows 재서명용 IPA 패키징'
         type: boolean
@@ -26,7 +31,7 @@ concurrency:
 jobs:
   verify:
     if: ${{ github.event_name == 'workflow_dispatch' && toJSON(github.event.repository.private) == 'false' }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
