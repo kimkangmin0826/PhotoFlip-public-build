@@ -46,6 +46,7 @@ struct PhotoGrid: UIViewRepresentable {
                     PhotoTile(asset: asset, selected: selected, library: grid.library).id(asset.localIdentifier)
                 }
                 .margins(.all, 0)
+                cell.accessibilityIdentifier = "photo-cell"
             }
             header = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(elementKind: UICollectionView.elementKindSectionHeader) { [unowned self] cell, _, path in
                 let day = grid.days[path.section].day

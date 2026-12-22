@@ -85,12 +85,14 @@ jobs:
           test -f "$test_plan"
           mkdir -p "$RUNNER_TEMP/photoflip-artifacts"
           results="$RUNNER_TEMP/photoflip-artifacts"
+          status=0
+          # Both suites always run, so one failure does not hide the other results.
           run_tests() {
             xcodebuild test-without-building -xctestrun "$test_plan" \
               -destination "platform=iOS Simulator,id=$DEVICE_ID" -parallel-testing-enabled NO \
               -only-testing:"$1" -resultBundlePath "$RUNNER_TEMP/$1.xcresult" \
               -testLanguage en -testRegion US \
-              -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120
+              -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 || status=1
             xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/$1.xcresult" > "$results/$1.json"
           }
           run_tests PhotoFlipUITests
@@ -132,6 +134,7 @@ jobs:
           for path in directory.glob("PhotoFlip*Tests.json"):
               path.unlink()
           PY
+          exit "$status"
 
       - name: Check the bottom bar on a small screen without a home indicator
         env:
