@@ -64,9 +64,9 @@ final class ImageTransformService {
                   let type = CGImageSourceGetType(source) else { throw PhotoError.input }
             let supported = [UTType.jpeg, .heic, .heif, .png].map(\.identifier)
             guard supported.contains(type as String),
-                  CGImageSourceGetCount(source) == 1 || type as String != UTType.png.identifier,
+                  CGImageSourceGetCount(source) == 1,  // spatial HEIC and animations hold more than one
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else {
-                throw PhotoError.unsupported("JPEG, HEIC, PNG 사진만 반전할 수 있어요. 애니메이션·RAW 형식은 지원하지 않아요.")
+                throw PhotoError.unsupported("JPEG, HEIC, PNG 사진만 반전할 수 있어요. 공간 사진·애니메이션·RAW 형식은 지원하지 않아요.")
             }
             guard let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
                   let height = properties[kCGImagePropertyPixelHeight as String] as? Int,

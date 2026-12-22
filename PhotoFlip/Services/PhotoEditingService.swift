@@ -183,11 +183,16 @@ enum PhotoEditingService {
         // Once submitted, wait for the authoritative transaction result even if cancelled.
         var result = await perform(submitted)
         // One rejected output fails its whole transaction, so find the culprit unless the user said no.
-        if submitted.count > 1, let error = result.error as NSError?,
-           !(error.domain == PHPhotosErrorDomain && error.code == PHPhotosError.Code.userCancelled.rawValue) {
+        if submitted.count > 1, result.error != nil, !declined(result.error) {
+            var stopped = false
             for change in submitted {
+                if stopped || Task.isCancelled {
+                    outcomes[change.0.localIdentifier] = .cancelled
+                    continue
+                }
                 result = await perform([change])
                 outcomes[change.0.localIdentifier] = result.outcome
+                stopped = declined(result.error)
             }
         } else {
             for (asset, _) in submitted { outcomes[asset.localIdentifier] = result.outcome }
@@ -195,6 +200,12 @@ enum PhotoEditingService {
         // Keep PhotoKit's staged output files alive through the completion handler.
         withExtendedLifetime(staged) {}
         return outcomes
+    }
+
+    // The user answered "Don't Allow": asking again would be a second attempt to edit.
+    private static func declined(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        return error.domain == PHPhotosErrorDomain && error.code == PHPhotosError.Code.userCancelled.rawValue
     }
 
     private static func perform(_ changes: [(PHAsset, PHContentEditingOutput?)]) async -> (outcome: BatchOutcome, error: Error?) {
