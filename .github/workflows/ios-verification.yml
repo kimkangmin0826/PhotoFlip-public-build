@@ -7,6 +7,14 @@ on:
         description: '테스트가 통과하면 Windows 재서명용 IPA 패키징'
         type: boolean
         default: true
+      release:
+        description: '검증 통과 시 GitHub Release와 SideStore Source 게시'
+        type: boolean
+        default: false
+      notes:
+        description: '변경 내역 (release 때 필수)'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -109,6 +117,12 @@ jobs:
               "testAllEXIFOrientationsMirrorInDisplaySpace",
               "testSettingsShowsAppVersionAndPrivacy",
               "testGrantFullPhotoLibraryAccess",
+              "testSelectionBarSitsBelowGridAndDragSelects",
+              "testPNGScreenshotAndLivePhotoFlipInPlace",
+              "testPNGAndHEICKeepTheirFormatAndAreMirrored",
+              "testHDRGainMapSurvivesAndIsMirrored",
+              "testDragSelectsAndShrinksWhenReversed",
+              "testGridHitInGapsHeadersAndMargins",
           ]
           for test in required:
               if not any(str(node.get("name", "")).startswith(test) and node.get("result") == "Passed" for node in results):
@@ -117,6 +131,28 @@ jobs:
           for path in directory.glob("PhotoFlip*Tests.json"):
               path.unlink()
           PY
+
+      - name: Check the bottom bar on a small screen without a home indicator
+        env:
+          DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
+        run: |
+          set -euo pipefail
+          runtime="$(xcrun simctl list devices --json | python3 -c '
+          import json, os, sys
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if any(d["udid"] == os.environ["DEVICE_ID"] for d in devices):
+                  print(runtime)')"
+          small="$(xcrun simctl create small com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
+          xcrun simctl shutdown "$DEVICE_ID"
+          xcrun simctl boot "$small"
+          xcrun simctl bootstatus "$small" -b
+          test_plan="$(find "$RUNNER_TEMP/photoflip-tests/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
+          xcodebuild test-without-building -xctestrun "$test_plan" \
+            -destination "platform=iOS Simulator,id=$small" -parallel-testing-enabled NO \
+            -only-testing:PhotoFlipUITests/PhotoFlipUITests/testGrantFullPhotoLibraryAccess \
+            -only-testing:PhotoFlipUITests/PhotoFlipUITests/testSelectionBarSitsBelowGridAndDragSelects \
+            -testLanguage en -testRegion US \
+            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120
 
       - name: Build arm64 device app and package unsigned IPA
         id: device_package
@@ -166,3 +202,35 @@ jobs:
           path: ${{ runner.temp }}/photoflip-artifacts/
           retention-days: 1
           if-no-files-found: error
+
+  release:
+    needs: verify
+    if: ${{ inputs.release && inputs.package_ipa }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: PhotoFlip-iOS
+          path: dist
+      - name: Publish the verified IPA and the SideStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          test -n "$NOTES"
+          (cd dist && sha256sum -c PhotoFlip-unsigned.ipa.sha256)
+          count="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq length)"
+          if [ "$count" != 0 ]; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern apps.json --dir previous
+          fi
+          version="$(python3 scripts/source.py dist/PhotoFlip-unsigned.ipa "$GITHUB_REPOSITORY" previous/apps.json dist)"
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "PhotoFlip $version" --notes "$NOTES" \
+            "dist/PhotoFlip-$version.ipa" "dist/PhotoFlip-$version.ipa.sha256" dist/apps.json

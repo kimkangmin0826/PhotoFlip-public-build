@@ -8,6 +8,16 @@ Run **Actions → iOS verification → Run workflow**. The manual workflow uses 
 
 If packaging is enabled and verification passes, download the **PhotoFlip-iOS** artifact within one day. It contains `PhotoFlip-unsigned.ipa`, `PhotoFlip-unsigned.ipa.sha256`, and `test-results.json`. The production IPA targets arm64 iPhones. Compare the SHA-256 value using `Get-FileHash .\PhotoFlip-unsigned.ipa -Algorithm SHA256` in Windows PowerShell.
 
+## Updates through a SideStore source
+
+Source URL: `https://github.com/kimkangmin0826/PhotoFlip-public-build/releases/latest/download/apps.json`
+
+Open this on the iPhone to add it: `sidestore://source?url=https://github.com/kimkangmin0826/PhotoFlip-public-build/releases/latest/download/apps.json`
+
+A copy installed from an IPA file is not linked to the source, so SideStore shows no Update button for it. Install PhotoFlip once from the source page with the same Apple Account and an unchanged bundle ID. SideStore should then replace the installed app in place (read from SideStore source code, not yet confirmed on a device). Do not delete the old app first.
+
+To publish a version: raise `MARKETING_VERSION` (x.y.z) and `CURRENT_PROJECT_VERSION`, then run the workflow with `release` enabled and `notes` filled in. Only a run whose tests pass publishes.
+
 ## Install and refresh on an iPhone
 
 1. On Windows, follow the official requirements for iTunes and iLoader. Connect the iPhone by USB, trust the computer, and use iLoader to install SideStore with your free Apple Account.
