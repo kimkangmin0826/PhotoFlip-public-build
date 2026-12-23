@@ -128,6 +128,7 @@ struct BatchView: View {
     @ObservedObject var library: PhotoLibraryModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage("flipLivePhotos") private var includeLive = false
+    @State private var includePNG = false
 
     var body: some View {
         NavigationStack {
@@ -172,12 +173,15 @@ struct BatchView: View {
                                 }
                             }
                         }
+                        if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.pngConsentReason) }) {
+                            Toggle("PNG를 JPEG로 저장 (화질이 조금 줄 수 있어요)", isOn: $includePNG)
+                        }
                         if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.liveConsentReason) }) {
                             LiveToggle(isOn: $includeLive)
                         }
                         if !library.retryableIDs.isEmpty {
                             Button("실패·건너뜀 \(library.retryableIDs.count)장 다시 시도") {
-                                library.retry(includeLive: includeLive)
+                                library.retry(includeLive: includeLive, includePNG: includePNG)
                             }
                             .frame(minHeight: 44)
                         }
@@ -278,7 +282,7 @@ struct SettingsView: View {
                 } header: {
                     Text("앱 설정")
                 } footer: {
-                    Text("반전 결과는 픽셀 크기를 유지하고 가능하면 원래 형식(JPEG·HEIC·PNG)으로 저장돼요. 화질 설정은 JPEG·HEIC에 적용돼요.")
+                    Text("반전 결과는 픽셀 크기를 유지하고 가능하면 원래 형식(JPEG·HEIC)으로 저장돼요. PNG는 JPEG 저장에 동의해야 바꿔요. 화질 설정은 JPEG·HEIC에 적용돼요.")
                 }
                 Section("개인정보 및 복원") {
                     Text("이미지는 기기에서 처리해요. iCloud에 있는 사진은 Apple 사진 보관함에서 기기로 내려받을 수 있어요.")

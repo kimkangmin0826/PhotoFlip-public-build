@@ -36,14 +36,11 @@ final class ImageTransformService {
         return CGImagePropertyOrientation(rawValue: pairs[Int(orientation.rawValue) - 1]) ?? orientation
     }
 
-    // A colour gain map would be flattened to monochrome; only the single channel form is safe to rewrite.
-    private static func hasColourOnlyGainMap(_ source: CGImageSource) -> Bool {
-        guard #available(iOS 18, *),
-              CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) == nil,
-              let info = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) as? [String: Any],
-              let description = info[kCGImageAuxiliaryDataInfoDataDescription as String] as? [String: Any],
-              let format = (description["PixelFormat"] as? NSNumber)?.uint32Value else { return false }
-        return format != 0x4C303038 // 'L008'
+    // Core Image reads and rewrites the Apple gain map only; an ISO-only map is not proven to survive.
+    private static func hasISOOnlyGainMap(_ source: CGImageSource) -> Bool {
+        guard #available(iOS 18, *) else { return false }
+        return CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) == nil
+            && CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil
     }
 
     // Keeps the container of the input so that PNG stays lossless and HEIC stays HEIC.
@@ -88,8 +85,8 @@ final class ImageTransformService {
                   let imageSpace = image.colorSpace,
                   let primary = CIImage(contentsOf: input) else { throw PhotoError.input }
             let deep = image.bitsPerComponent > 8
-            if Self.hasColourOnlyGainMap(source) {
-                throw PhotoError.unsupported("컬러 HDR 게인 맵은 그대로 보존할 수 없어 지원하지 않아요.")
+            if Self.hasISOOnlyGainMap(source) {
+                throw PhotoError.unsupported("ISO 방식 HDR 게인 맵만 있는 사진은 밝기 보존을 확인할 수 없어 지원하지 않아요.")
             }
             if #available(iOS 18, *), image.contentHeadroom > 1, !kinds.contains("HDR") {
                 throw PhotoError.unsupported("게인 맵이 없는 HDR 사진은 밝기를 보존할 수 없어 지원하지 않아요.")

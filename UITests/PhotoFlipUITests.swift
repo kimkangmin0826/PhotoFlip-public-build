@@ -83,6 +83,35 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
+    // Tiles that were off screen when the selection changed must not keep their old check mark.
+    func testSelectionStateSurvivesScrolling() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        let tiles = grid.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '사진,'"))
+        XCTAssertTrue(tiles.firstMatch.waitForExistence(timeout: 8))
+        func expectAll(selected: Bool) {
+            let visible = tiles.allElementsBoundByIndex.filter { $0.isHittable }
+            XCTAssertFalse(visible.isEmpty)
+            XCTAssertTrue(visible.allSatisfy { $0.isSelected == selected }, "stale check mark, expected \(selected)")
+        }
+
+        grid.swipeUp()
+        grid.swipeDown()
+        app.buttons["전체 선택 관리"].tap()
+        app.buttons["이 앨범 전체 선택"].tap()
+        expectAll(selected: true)
+        grid.swipeUp()
+        expectAll(selected: true)
+        app.buttons["해제"].tap()
+        expectAll(selected: false)
+        grid.swipeDown()
+        expectAll(selected: false)
+        #endif
+    }
+
     // CI seeds 60 photos first, so the grid is longer than the screen.
     func testHoldingAtEdgeScrollsAndSelects() {
         #if targetEnvironment(simulator)

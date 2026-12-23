@@ -210,12 +210,12 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
         } ?? []
     }
 
-    func retry(includeLive: Bool) {
+    func retry(includeLive: Bool, includePNG: Bool) {
         guard let lastRun else { return }
-        run(action: lastRun.action, ids: retryableIDs, quality: lastRun.quality, includeLive: includeLive)
+        run(action: lastRun.action, ids: retryableIDs, quality: lastRun.quality, includeLive: includeLive, includePNG: includePNG)
     }
 
-    func run(action: EditAction, ids: [String], quality: Double, includeLive: Bool) {
+    func run(action: EditAction, ids: [String], quality: Double, includeLive: Bool, includePNG: Bool = false) {
         guard !working, hasAccess, !ids.isEmpty else { return }
         lastRun = (action, quality)
         working = true
@@ -239,7 +239,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
                     await self?.beginInput(token)
                     defer { Task { @MainActor [weak self] in self?.endInput(token) } }
                     return try await PhotoEditingService.prepare(
-                        id: id, action: action, quality: quality, renderer: renderer, includeLive: includeLive
+                        id: id, action: action, quality: quality, renderer: renderer, includeLive: includeLive, includePNG: includePNG
                     ) { [weak self] fraction in
                         Task { @MainActor in self?.updateDownload(fraction, token: token) }
                     }

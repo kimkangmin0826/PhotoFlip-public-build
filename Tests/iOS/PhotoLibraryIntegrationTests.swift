@@ -115,14 +115,24 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         let screenshot = try await create { $0.addResource(with: .photo, data: png as Data, options: nil) }
         let count = PHAsset.fetchAssets(with: nil).count
 
-        let flipped = try await edit(screenshot, action: .flip)
+        // Evidence for what PhotoKit lets a PNG edit be saved as.
+        let probed = try await PhotoRequests.input(for: asset(screenshot), network: false)
+        let probe = PHContentEditingOutput(contentEditingInput: probed)
+        print("PNG_OUTPUT_TYPES", probe.supportedRenderedContentTypes.map(\.identifier),
+              "png URL:", (try? probe.renderedContentURL(for: .png)) != nil)
+
+        let unasked = try await edit(screenshot, action: .flip)
+        XCTAssertEqual(unasked, .skipped(PhotoEditingService.pngConsentReason))
+        let flipped = try await edit(screenshot, action: .flip, includePNG: true)
         XCTAssertEqual(flipped, .success)
-        let edit1 = try await PhotoRequests.input(for: asset(screenshot), network: false)
-        XCTAssertEqual(ImageTransformService.preferredType(of: try XCTUnwrap(edit1.fullSizeImageURL)), .png)
-        try assertLeftSideIsRed(edit1, red: false)
-        let undone = try await edit(screenshot, action: .undoFlip)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(screenshot), network: false), red: false)
+        let undone = try await edit(screenshot, action: .undoFlip, includePNG: true)
         XCTAssertEqual(undone, .success)
         try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(screenshot), network: false), red: true)
+        let reverted = try await edit(screenshot, action: .restoreOriginal)
+        XCTAssertEqual(reverted, .success)
+        let original = try await PhotoRequests.input(for: asset(screenshot), network: false)
+        XCTAssertEqual(ImageTransformService.preferredType(of: try XCTUnwrap(original.fullSizeImageURL)), .png)
         XCTAssertEqual(PHAsset.fetchAssets(with: nil).count, count)
 
         let pair = try await livePhotoFiles(image)
@@ -235,9 +245,10 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         return result
     }
 
-    private func edit(_ id: String, action: EditAction, includeLive: Bool = false) async throws -> BatchOutcome {
+    private func edit(_ id: String, action: EditAction, includeLive: Bool = false,
+                      includePNG: Bool = false) async throws -> BatchOutcome {
         switch try await PhotoEditingService.prepare(id: id, action: action, quality: 0.98,
-                                                    renderer: ImageTransformService(), includeLive: includeLive,
+                                                    renderer: ImageTransformService(), includeLive: includeLive, includePNG: includePNG,
                                                     progress: { _ in }) {
         case .ready(let staged):
             let outcomes = await PhotoEditingService.commit([(id, staged)])

@@ -32,6 +32,7 @@ enum PhotoEditingService {
     static func prepare(
         id: String, action: EditAction, quality: Double, renderer: ImageTransformService,
         includeLive: Bool = false,
+        includePNG: Bool = false,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> Preparation<PendingEdit> {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject,
@@ -98,9 +99,9 @@ enum PhotoEditingService {
             let renderedURL: URL
             if output.supportedRenderedContentTypes.contains(type) {
                 renderedURL = try output.renderedContentURL(for: type)
-            } else if type == .png {
-                // JPEG would silently turn a lossless original into a lossy edit.
-                return .skip("PNG를 무손실로 저장할 수 없어 바꾸지 않았어요.")
+            } else if type == .png && !includePNG {
+                // JPEG turns a lossless original into a lossy edit, so it needs consent.
+                return .skip(pngConsentReason)
             } else {
                 type = .jpeg
                 renderedURL = output.renderedContentURL
@@ -122,6 +123,8 @@ enum PhotoEditingService {
         )
         return .ready(pending)
     }
+
+    static let pngConsentReason = "PNG는 ‘PNG를 JPEG로 저장’을 켜야 바꿔요. 편집본은 화질이 조금 줄 수 있고, 원본 복원은 가능해요."
 
     static let liveConsentReason = "Live Photo는 ‘Live Photo 포함’을 켜야 반전해요. 움직임은 유지되지만 편집본의 HDR 밝기와 인물 사진의 심도 정보는 사라지거나 줄 수 있어요."
 
