@@ -26,6 +26,8 @@ struct PhotoViewer: View {
             Color.black.ignoresSafeArea()
             PhotoPager(ids: ids, index: $index, toggleBar: { showsBar.toggle() }, close: { dismiss() })
                 .ignoresSafeArea()
+                // A swipe during a deletion could leave another photo under the trash button.
+                .allowsHitTesting(!library.deleting)
             if showsBar { bar }
         }
         .statusBarHidden(!showsBar)
@@ -149,7 +151,7 @@ private struct PhotoPager: UIViewControllerRepresentable {
         func pageViewController(_ controller: UIPageViewController, didFinishAnimating finished: Bool,
                                 previousViewControllers: [UIViewController], transitionCompleted: Bool) {
             guard transitionCompleted, let page = controller.viewControllers?.first as? PhotoPage else { return }
-            pager.index = page.index
+            if let index = pager.ids.firstIndex(of: page.id) { pager.index = index }
         }
     }
 }
@@ -269,6 +271,8 @@ final class PhotoPage: UIViewController, UIScrollViewDelegate, UIGestureRecogniz
         options.resizeMode = .exact
         request = PHImageManager.default().requestImage(for: asset, targetSize: size, contentMode: .aspectFit,
                                                         options: options) { [weak self] image, info in
+            // Zooming cancels the earlier request; that is not a failure.
+            if info?[PHImageCancelledKey] as? Bool == true { return }
             let failed = info?[PHImageErrorKey] != nil
             let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
             DispatchQueue.main.async {
@@ -278,7 +282,10 @@ final class PhotoPage: UIViewController, UIScrollViewDelegate, UIGestureRecogniz
                     if self.scroll.zoomScale == 1 { self.fit() }
                 }
                 if failed && !degraded { self.fail() }
-                else if image != nil && !degraded { self.spinner.stopAnimating() }
+                else if image != nil && !degraded {
+                    self.spinner.stopAnimating()
+                    self.retry.isHidden = true
+                }
             }
         }
     }
