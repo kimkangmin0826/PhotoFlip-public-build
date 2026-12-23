@@ -6,27 +6,27 @@
 
 - 1.2.0 (7), 커밋 `a9f63e1`, 로컬 태그 `stable-candidate-1.2.0-7`
 - 실기기 확인한 IPA의 SHA-256: `f3e9f7ae8b7276b94ecca26cf7b5ce91e84a8d84a2b1bd5d13d082f5c384b19b`
-- 게시 실행은 IPA를 새로 빌드합니다. 게시본은 위 파일과 다른 파일이므로 실기기에서 다시 확인합니다.
+- 게시할 IPA는 전체 테스트를 통과한 실행의 산출물입니다. 위 파일과는 다른 파일이므로 게시 전에 실기기에서 확인합니다.
 
-## 구조 (기존 구현 유지)
+## 구조
 
 | 항목 | 내용 |
 |---|---|
-| 게시 경로 | `ios-verification.yml`의 release 작업 (`release=true`, `notes` 필수) |
+| 게시 경로 | `ios-verification.yml`의 release 작업 (`release=true`, `publish_run`, `notes`) |
 | Release | 태그 `v<버전>`, 자산 `PhotoFlip-<버전>.ipa`, `.sha256`, `apps.json` |
 | Source 주소 | `releases/latest/download/apps.json` |
-| apps.json | `scripts/source.py`가 생성. 새 버전을 `versions` 맨 앞에 추가 |
+| apps.json | `scripts/source.py`가 생성. 새 버전을 `versions` 맨 앞에 추가해 이전 버전을 보존 |
 | 비용 | 공개 저장소의 표준 러너와 Release. 0원 |
 
 GitHub Pages나 별도 서버는 필요 없습니다.
 
 ## 형식 검토 (AltStore Source 문서 기준, SideStore는 같은 형식을 사용)
 
-- 버전 항목의 `version`, `buildVersion`, `date`, `downloadURL`, `size`를 모두 만듭니다.
+- 버전 항목의 `version`, `buildVersion`, `date`, `downloadURL`, `size`, `sha256`을 모두 만듭니다.
 - 업데이트는 `versions[0]`과 설치된 버전을 비교합니다. 날짜는 보지 않습니다.
 - `appPermissions.privacy`는 IPA의 `Info.plist`에서 가져옵니다. `entitlements`는 빈 배열입니다.
 - `marketplaceID`는 넣지 않습니다. 넣으면 SideStore가 공증 Source로 판단합니다.
-- `python3 scripts/source_test.py` 통과.
+- CI가 매 실행 `scripts/source_test.py`를 돌립니다.
 - 7버전 IPA로 `apps.json` 생성 시험 통과. 버전 항목의 키 이름이 SideStore `6032424a`의 `AppVersion.swift`와 일치합니다. 아이콘 주소는 `200`입니다.
 - 사용 중인 SideStore는 Checksum 검사 ON(`sha256` 제공), Permission 검사 OFF(기본값)입니다.
 - 설치 파일 사본: `C:\PhotoFlip-SideStore-local\sidestore-0.7.0-alpha\SideStore.ipa`.
@@ -41,28 +41,48 @@ GitHub Pages나 별도 서버는 필요 없습니다.
 
 ## 개인정보
 
-- CI가 저장소의 아이콘 외 이미지를 거부하고, IPA 안의 이미지도 검사합니다.
+- CI가 저장소의 아이콘 외 이미지를 거부하고, IPA 안의 이미지·영상도 검사합니다.
 - 2026-12-24 확인: 전체 Git 이력에 사진·영상·인증서 파일 없음, 커밋 작성자 주소는 noreply와 가상 주소뿐.
 - 릴리스 노트에 개인 정보를 쓰지 않습니다. 게시한 파일은 누구나 받을 수 있습니다.
 
+## 게시 순서 (새 버전마다 같음)
+
+1. `MARKETING_VERSION`(x.y.z, 게시된 것보다 커야 함)과 `CURRENT_PROJECT_VERSION`을 올리고 모든 커밋을 `build/public`에 push합니다.
+2. 전체 CI를 `tests=true`, `release=false`로 실행해 통과시킵니다. 실행 ID를 적어 둡니다. 산출물은 30일 보관됩니다.
+3. 산출물의 IPA를 iPhone에서 확인합니다.
+4. 승인 후 `release=true`, `publish_run=<실행 ID>`, `notes=<변경 내역>`으로 실행합니다. 다시 빌드하지 않고 3에서 확인한 파일을 게시합니다.
+5. iPhone의 Source에서 설치·업데이트와 데이터 유지를 확인합니다.
+
+`publish_run`은 같은 커밋에서, 전체 테스트와 작은 화면 점검이 실제로 통과한 실행만 받습니다. IPA 전용(`tests=false`) 실행은 거부합니다.
+
+## 게시 실패와 복구
+
+| 상황 | 조치 |
+|---|---|
+| 게시 작업이 실패하고 Release가 없음 | 같은 `publish_run`으로 다시 실행 |
+| 초안(Draft) Release가 남음 | GitHub의 Releases 화면에서 초안을 삭제하고 다시 실행 |
+| 게시한 버전에 결함 | Releases 화면에서 이전 버전을 "latest"로 지정해 Source를 되돌리고, 수정본은 더 높은 버전으로 게시 |
+| 첫 게시본에 결함 | Releases 화면에서 해당 Release를 초안으로 바꿔 Source를 내림 |
+
+이미 업데이트한 iPhone은 Source를 되돌려도 이전 버전으로 내려가지 않습니다. 위 복구 절차는 아직 해 본 적이 없습니다.
+
+## CI 러너
+
+- 무료 표준 러너만 씁니다: `macos-26`, `macos-15`, `macos-26-intel`, `macos-15-intel`.
+- arm64 러너는 용량 부족으로 15분 뒤 취소될 수 있습니다([actions/runner-images#15291](https://github.com/actions/runner-images/issues/15291)). 코드 문제가 아니며 다른 러너로 다시 실행합니다.
+- UI 테스트 실행기가 시작하지 못하면 새 시뮬레이터에서 1회만 재시도합니다. 테스트가 하나라도 실행된 뒤의 실패는 재시도하지 않습니다.
+- `tests=false`는 실기기 시험용 IPA만 만들며 게시할 수 없습니다.
+
 ## 게시 전에 남은 일
 
-1. **전체 CI 통과.** 직전 Intel 실행은 UI 러너 초기화에 실패했고, arm64 무료 러너는 배정되지 않았습니다.
-2. **Opus 독립 검증.** 운영자 grant가 필요합니다.
-3. **새 iPhone 설치 확인.** `INSTALL.md`를 처음부터 따라 해 설치, 앱 설치, 업데이트, 7일 갱신을 확인합니다. 기존 iPhone에서는 SideStore Refresh All까지 확인했습니다.
-4. **IPA 설치본에서 Source 설치본으로 넘어갈 때 데이터 유지.** 실기기에서 확인한 적이 없습니다. 시험용 추억 사진으로 먼저 확인합니다.
-5. **게시 후 업데이트 버튼 확인.** `downloadURL` 리디렉션 처리는 공식 문서에 없습니다.
+1. 전체 CI 통과
+2. Opus 독립 검증
+3. 새 iPhone에서 `INSTALL.md`대로 설치, 업데이트, 7일 갱신 확인. 기존 iPhone에서는 SideStore Refresh All까지 확인했습니다.
+4. IPA 설치본에서 Source 설치본으로 넘어갈 때 데이터 유지 확인(시험용 추억 사진으로 먼저)
+5. 게시 후 업데이트 버튼 확인. `downloadURL` 리디렉션 처리는 공식 문서에 없습니다.
 
 ## 운영 규칙
 
 - 같은 버전 번호는 다시 게시할 수 없습니다. 수정본은 1.2.1처럼 올립니다.
 - 앱과 무관한 Release를 "latest"로 만들지 않습니다. Source 주소가 깨집니다.
 - 게시한 Release의 IPA를 바꾸지 않습니다. `apps.json`의 해시와 달라집니다.
-
-## 게시 순서 (각 단계는 승인 후)
-
-1. `build/public`에서 전체 CI를 `release=false`로 실행해 통과시킵니다.
-2. Opus 독립 검증을 받고 지적을 처리합니다.
-3. `INSTALL.md`, `DISTRIBUTION.md`를 커밋하고 push합니다.
-4. 같은 커밋으로 `release=true`와 `notes`를 넣어 실행합니다. 이 실행이 테스트를 다시 통과해야 게시됩니다.
-5. iPhone에서 Source를 추가해 설치, 데이터 유지를 확인합니다.

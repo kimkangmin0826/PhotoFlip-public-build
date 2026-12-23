@@ -6,7 +6,7 @@ on:
       runner:
         description: '무료 표준 macOS 러너'
         type: choice
-        options: [macos-26, macos-15, macos-15-intel]
+        options: [macos-26, macos-15, macos-15-intel, macos-26-intel]
         default: macos-26
       package_ipa:
         description: '테스트가 통과하면 Windows 재서명용 IPA 패키징'
@@ -20,6 +20,10 @@ on:
         description: '검증 통과 시 GitHub Release와 SideStore Source 게시'
         type: boolean
         default: false
+      publish_run:
+        description: '전체 테스트를 통과한 실행 ID. 주면 다시 빌드하지 않고 그 IPA를 게시(release 필요)'
+        type: string
+        default: ''
       notes:
         description: '변경 내역 (release 때 필수)'
         type: string
@@ -34,9 +38,9 @@ concurrency:
 
 jobs:
   verify:
-    if: ${{ github.event_name == 'workflow_dispatch' && toJSON(github.event.repository.private) == 'false' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && toJSON(github.event.repository.private) == 'false' && inputs.publish_run == '' }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -51,24 +55,35 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           xcodebuild -showsdks
-          device_id="$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          xcrun simctl list devices available --json | SDK="$sdk" python3 -c '
+          import json, os, sys
+          version = lambda text: tuple(map(int, text.split("-")))[:2]
           devices = json.load(sys.stdin)["devices"]
-          runtimes = [k for k in devices if k.startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
-          for runtime in sorted(runtimes, key=lambda k: tuple(map(int, k.split("iOS-")[-1].split("-"))), reverse=True):
+          newest = tuple(map(int, os.environ["SDK"].split(".")))[:2]
+          # A runtime newer than the SDK of the selected Xcode cannot be targeted.
+          runtimes = [k for k in devices if k.startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
+                      and version(k.split("iOS-")[-1]) <= newest]
+          for runtime in sorted(runtimes, key=lambda k: version(k.split("iOS-")[-1]), reverse=True):
               for device in devices[runtime]:
                   if device["name"].startswith("iPhone") and device["isAvailable"]:
-                      print(device["udid"])
+                      print("device_id=" + device["udid"])
+                      print("device_type=" + device["deviceTypeIdentifier"])
+                      print("runtime=" + runtime)
                       sys.exit(0)
-          sys.exit("No installed iPhone simulator for this Xcode")')"
-          echo "device_id=$device_id" >> "$GITHUB_OUTPUT"
-          xcrun simctl boot "$device_id"
+          sys.exit("No installed iPhone simulator for this Xcode")' >> "$GITHUB_OUTPUT"
 
       - name: Refuse personal photos in the repository
         run: |
           set -euo pipefail
           images="$(git -c core.quotepath=off ls-files | grep -iE '\.(jpe?g|heic|heif|png)$' | grep -vx 'PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png' || true)"
           test -z "$images" || { printf '%s\n' "$images"; exit 1; }
+
+      - name: Self-check the release and test scripts
+        run: |
+          set -euo pipefail
+          python3 scripts/source_test.py
+          bash scripts/ui_tests_test.sh
 
       - name: Compile app and tests for the simulator
         if: ${{ inputs.tests }}
@@ -95,10 +110,10 @@ jobs:
         if: ${{ inputs.tests }}
         id: simulator_tests
         env:
-          DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
+          DEVICE_TYPE: ${{ steps.simulator.outputs.device_type }}
+          RUNTIME: ${{ steps.simulator.outputs.runtime }}
         run: |
           set -euo pipefail
-          xcrun simctl bootstatus "$DEVICE_ID" -b
           test_plan="$(find "$RUNNER_TEMP/photoflip-tests/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
           test -f "$test_plan"
           mkdir -p "$RUNNER_TEMP/photoflip-artifacts"
@@ -115,19 +130,19 @@ jobs:
               with open(f"{sys.argv[1]}/seed{number:02}.png", "wb") as file:
                   file.write(png)
           PY
-          xcrun simctl addmedia "$DEVICE_ID" "$seed"/*.png
+          export SEED_DIR="$seed"
+          bash scripts/boot_simulator.sh
           results="$RUNNER_TEMP/photoflip-artifacts"
           status=0
           # Both suites always run, so one failure does not hide the other results.
           run_tests() {
-            xcodebuild test-without-building -xctestrun "$test_plan" \
-              -destination "platform=iOS Simulator,id=$DEVICE_ID" -parallel-testing-enabled NO \
-              -only-testing:"$1" -resultBundlePath "$RUNNER_TEMP/$1.xcresult" \
-              -testLanguage en -testRegion US \
-              -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 || status=1
-            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/$1.xcresult" > "$results/$1.json"
+            bash scripts/ui_tests.sh "$1" "$test_plan" -only-testing:"$1" || status=1
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/$1.xcresult" > "$results/$1.json" || status=1
           }
           run_tests PhotoFlipUITests
+          # The UI suite has just verified the permission dialog. The integration tests must not
+          # depend on that side effect: without access every one of them waits until it times out.
+          xcrun simctl privacy "$(cat "$RUNNER_TEMP/device_id")" grant photos com.photoflip.princess
           run_tests PhotoFlipTests
           python3 - "$results" <<'PY'
           import json
@@ -194,25 +209,16 @@ jobs:
       - name: Check the bottom bar on a small screen without a home indicator
         if: ${{ inputs.tests }}
         env:
-          DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
+          DEVICE_TYPE: com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
+          RUNTIME: ${{ steps.simulator.outputs.runtime }}
         run: |
           set -euo pipefail
-          runtime="$(xcrun simctl list devices --json | python3 -c '
-          import json, os, sys
-          for runtime, devices in json.load(sys.stdin)["devices"].items():
-              if any(d["udid"] == os.environ["DEVICE_ID"] for d in devices):
-                  print(runtime)')"
-          small="$(xcrun simctl create small com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")"
-          xcrun simctl shutdown "$DEVICE_ID"
-          xcrun simctl boot "$small"
-          xcrun simctl bootstatus "$small" -b
+          xcrun simctl shutdown all
+          bash scripts/boot_simulator.sh
           test_plan="$(find "$RUNNER_TEMP/photoflip-tests/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
-          xcodebuild test-without-building -xctestrun "$test_plan" \
-            -destination "platform=iOS Simulator,id=$small" -parallel-testing-enabled NO \
+          bash scripts/ui_tests.sh small "$test_plan" \
             -only-testing:PhotoFlipUITests/PhotoFlipUITests/testGrantFullPhotoLibraryAccess \
-            -only-testing:PhotoFlipUITests/PhotoFlipUITests/testSelectionBarSitsBelowGridAndDragSelects \
-            -testLanguage en -testRegion US \
-            -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120
+            -only-testing:PhotoFlipUITests/PhotoFlipUITests/testSelectionBarSitsBelowGridAndDragSelects
 
       - name: Build arm64 device app and package unsigned IPA
         id: device_package
@@ -238,7 +244,7 @@ jobs:
           unzip -tq "$ipa"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.photoflip.princess
           # Personal photos must never ship: the only loose images allowed are the app icon.
-          unzip -Z1 "$ipa" | awk 'tolower($0) ~ /\.(jpe?g|heic|heif|png)$/ && $0 !~ /\/AppIcon[^\/]*\.png$/ { print; bad = 1 } END { exit bad }'
+          unzip -Z1 "$ipa" | awk 'tolower($0) ~ /\.(jpe?g|heic|heif|png|webp|tiff?|gif|mov|mp4)$/ && $0 !~ /\/AppIcon[^\/]*\.png$/ { print; bad = 1 } END { exit bad }'
           unzip -Z1 "$ipa" | awk '$0 == "Payload/PhotoFlip.app/PhotoFlip" { found = 1 } END { exit !found }'
           (
             cd "$RUNNER_TEMP/photoflip-artifacts"
@@ -264,24 +270,46 @@ jobs:
         with:
           name: PhotoFlip-iOS
           path: ${{ runner.temp }}/photoflip-artifacts/
-          retention-days: 1
+          retention-days: 30
           if-no-files-found: error
 
   release:
     needs: verify
-    if: ${{ inputs.release && inputs.package_ipa && inputs.tests }}
+    if: >-
+      ${{ !cancelled() && inputs.release && github.event_name == 'workflow_dispatch'
+      && toJSON(github.event.repository.private) == 'false'
+      && ((inputs.publish_run == '' && needs.verify.result == 'success' && inputs.package_ipa && inputs.tests)
+      || (inputs.publish_run != '' && needs.verify.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Accept only a fully tested run of this commit
+        if: ${{ inputs.publish_run != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.publish_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '"\(.conclusion) \(.head_sha) \(.path)"')"
+          test "${run%%@*}" = "success $GITHUB_SHA .github/workflows/ios-verification.yml"
+          # An IPA-only run also succeeds, so both test steps must really have run and passed.
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --jq '[.jobs[] | select(.name == "verify") | .steps[]
+            | select(.name == "Run unit, UI and PhotoKit integration tests" or .name == "Check the bottom bar on a small screen without a home indicator")
+            | select(.conclusion == "success")] | length')"
+          test "$passed" = 2
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: PhotoFlip-iOS
           path: dist
+          run-id: ${{ inputs.publish_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Publish the verified IPA and the SideStore source
         env:
           GH_TOKEN: ${{ github.token }}
