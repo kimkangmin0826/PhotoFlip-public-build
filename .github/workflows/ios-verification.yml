@@ -12,6 +12,10 @@ on:
         description: '테스트가 통과하면 Windows 재서명용 IPA 패키징'
         type: boolean
         default: true
+      tests:
+        description: '전체 테스트 실행. 끄면 실기기 시험용 IPA만 만들고 게시할 수 없음'
+        type: boolean
+        default: true
       release:
         description: '검증 통과 시 GitHub Release와 SideStore Source 게시'
         type: boolean
@@ -41,6 +45,7 @@ jobs:
           persist-credentials: false
 
       - name: Select and boot an installed iPhone simulator
+        if: ${{ inputs.tests }}
         id: simulator
         run: |
           set -euo pipefail
@@ -66,6 +71,7 @@ jobs:
           test -z "$images" || { printf '%s\n' "$images"; exit 1; }
 
       - name: Compile app and tests for the simulator
+        if: ${{ inputs.tests }}
         id: simulator_build
         env:
           DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
@@ -86,6 +92,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build-for-testing
 
       - name: Run unit, UI and PhotoKit integration tests
+        if: ${{ inputs.tests }}
         id: simulator_tests
         env:
           DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
@@ -185,6 +192,7 @@ jobs:
           exit "$status"
 
       - name: Check the bottom bar on a small screen without a home indicator
+        if: ${{ inputs.tests }}
         env:
           DEVICE_ID: ${{ steps.simulator.outputs.device_id }}
         run: |
@@ -208,7 +216,7 @@ jobs:
 
       - name: Build arm64 device app and package unsigned IPA
         id: device_package
-        if: ${{ !cancelled() && inputs.package_ipa && steps.simulator_build.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.package_ipa && (!inputs.tests || steps.simulator_build.outcome == 'success') }}
         run: |
           set -euo pipefail
           xcodebuild -project PhotoFlip.xcodeproj -scheme PhotoFlip -configuration Release \
@@ -224,9 +232,11 @@ jobs:
           stage="$(mktemp -d)"
           mkdir "$stage/Payload"
           ditto "$app" "$stage/Payload/PhotoFlip.app"
+          mkdir -p "$RUNNER_TEMP/photoflip-artifacts"
           ipa="$RUNNER_TEMP/photoflip-artifacts/PhotoFlip-unsigned.ipa"
           ditto -c -k --keepParent "$stage/Payload" "$ipa"
           unzip -tq "$ipa"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.photoflip.princess
           # Personal photos must never ship: the only loose images allowed are the app icon.
           unzip -Z1 "$ipa" | awk 'tolower($0) ~ /\.(jpe?g|heic|heif|png)$/ && $0 !~ /\/AppIcon[^\/]*\.png$/ { print; bad = 1 } END { exit bad }'
           unzip -Z1 "$ipa" | awk '$0 == "Payload/PhotoFlip.app/PhotoFlip" { found = 1 } END { exit !found }'
@@ -259,7 +269,7 @@ jobs:
 
   release:
     needs: verify
-    if: ${{ inputs.release && inputs.package_ipa }}
+    if: ${{ inputs.release && inputs.package_ipa && inputs.tests }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
