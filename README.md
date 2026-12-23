@@ -1,6 +1,10 @@
-# PhotoFlip · Princess Edition
+# 뽀또포토 (PhotoFlip)
 
 PhotoFlip uses PhotoKit to mirror selected photos in the iPhone photo library. The app targets iOS 17 and later. Image processing runs on the device.
+
+## Memories
+
+"♡ 추억" keeps copies of chosen photos inside the app (`Application Support/Memories`, part of the iCloud device backup) and plays them as a slideshow per year. Removing a memory never touches the photo library. Import from the Files app (ordered by the number in the file name) or the photo picker. Over USB, copy files into the 뽀또포토 folder with file sharing, then import them in the app. Personal photos must never be committed; CI refuses any image other than the app icon.
 
 ## Build and verify
 

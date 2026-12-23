@@ -73,13 +73,13 @@ enum PhotoEditingService {
         let data = input.adjustmentData
         let prior = adjustment(data)
         if data?.formatIdentifier == FlipAdjustment.identifier && prior == nil {
-            return .skip("현재 버전에서 해석할 수 없는 PhotoFlip 편집입니다.")
+            return .skip("현재 버전에서 해석할 수 없는 뽀또포토 편집입니다.")
         }
         if action == .flip && prior?.mirrored == true {
             return .skip("이미 좌우반전한 사진입니다. ‘좌우반전 되돌리기’를 사용하세요.")
         }
         if action == .undoFlip && prior?.mirrored != true {
-            return .skip("되돌릴 PhotoFlip 좌우반전이 확인되지 않았습니다.")
+            return .skip("되돌릴 뽀또포토 좌우반전이 확인되지 않았습니다.")
         }
 
         // An accepted v2 undo renders the old base without a mirror. Legacy undo

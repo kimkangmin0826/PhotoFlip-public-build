@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>ko</string>
-    <key>CFBundleDisplayName</key><string>PhotoFlip</string>
+    <key>CFBundleDisplayName</key><string>뽀또포토</string>
     <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -12,11 +12,13 @@
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>선택한 사진을 미리 보고, 기존 사진에 좌우반전 또는 원본 복원을 적용하려면 사진 접근이 필요해요.</string>
     <key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key><true/>
     <key>UIApplicationSceneManifest</key>
     <dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+    <key>UIFileSharingEnabled</key><true/>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key>
     <array><string>UIInterfaceOrientationPortrait</string></array>

@@ -9,6 +9,9 @@ struct GalleryView: View {
     @ScaledMetric(relativeTo: .body) private var minimumTile = 99.0
     @Environment(\.openURL) private var openURL
     @State private var sheet: Sheet?
+    @StateObject private var memories = MemoryStore.forLaunch()
+    // Only the content under the shared header changes; the app starts on the gallery.
+    @State private var showingMemories = false
     // Never persisted: every launch starts in viewing mode.
     @State private var selecting = false
     @State private var viewing: ViewerStart?
@@ -33,7 +36,9 @@ struct GalleryView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
+            ZStack {
+              // The gallery stays alive underneath so that its scroll position survives.
+              Group {
                 if library.hasAccess {
                     VStack(spacing: 0) {
                         controls
@@ -54,16 +59,31 @@ struct GalleryView: View {
                 } else {
                     accessView
                 }
+              }
+              .opacity(showingMemories ? 0 : 1)
+              .allowsHitTesting(!showingMemories)
+              .accessibilityHidden(showingMemories)
+              if showingMemories {
+                  MemoriesView(store: memories).transition(.opacity)
+              }
             }
+            .animation(.easeInOut(duration: 0.2), value: showingMemories)
             .background(Princess.paper.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { memoriesButton }
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 7) {
-                        Text("🎀").accessibilityHidden(true)
-                        Text("PhotoFlip").font(.title3.weight(.semibold)).fontDesign(.rounded)
+                    Button { showingMemories = false } label: {
+                        HStack(spacing: 7) {
+                            Text("🎀").accessibilityHidden(true)
+                            Text("뽀또포토").font(.title3.weight(.semibold)).fontDesign(.rounded)
+                        }
+                        .foregroundStyle(Color.primary)
+                        .frame(minHeight: 44)
                     }
-                    .accessibilityElement(children: .combine)
+                    .buttonStyle(.plain)
+                    .accessibilityHint("사진 갤러리로 돌아가요")
+                    .accessibilityIdentifier("home-title")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("설정", systemImage: "gearshape") { sheet = .settings }
@@ -107,6 +127,26 @@ struct GalleryView: View {
         .sheet(isPresented: $showBatch, onDismiss: { library.report = nil }) {
             BatchView(library: library)
         }
+    }
+
+    private var memoriesButton: some View {
+        Button { showingMemories = true } label: {
+            HStack(spacing: 3) {
+                Image(systemName: showingMemories ? "heart.fill" : "heart").accessibilityHidden(true)
+                Text("추억")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(showingMemories ? Princess.onAccent : Princess.rose)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(showingMemories ? Princess.accent : Color.clear, in: Capsule())
+            .fixedSize()
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .accessibilityAddTraits(showingMemories ? .isSelected : [])
+        .accessibilityIdentifier("memories-tab")
     }
 
     @State private var showBatch = false

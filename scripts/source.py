@@ -42,13 +42,13 @@ def build(ipa, repo, previous, out, notes):
         "minOSVersion": info.get("MinimumOSVersion", "17.0"),
     }
     source = {
-        "name": "PhotoFlip",
+        "name": "뽀또포토",
         "identifier": "com.photoflip.princess.source",
         "apps": [{
-            "name": "PhotoFlip",
+            "name": "뽀또포토",
             "bundleIdentifier": BUNDLE,
-            "developerName": "PhotoFlip",
-            "localizedDescription": "사진 보관함의 기존 사진을 좌우반전하는 PhotoFlip · Princess Edition",
+            "developerName": "뽀또포토",
+            "localizedDescription": "사진 보관함의 기존 사진을 좌우반전하고 추억을 감상하는 뽀또포토",
             "iconURL": f"https://raw.githubusercontent.com/{repo}/build/public/PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
             "appPermissions": {
                 "entitlements": [],
@@ -58,7 +58,7 @@ def build(ipa, repo, previous, out, notes):
         }],
         "news": [],
     }
-    (out / "apps.json").write_text(json.dumps(source, ensure_ascii=False, indent=2))
+    (out / "apps.json").write_text(json.dumps(source, ensure_ascii=False, indent=2), encoding="utf-8")
     return version
 
 

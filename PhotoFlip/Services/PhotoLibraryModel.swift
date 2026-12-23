@@ -250,7 +250,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     }
 
     func run(action: EditAction, ids: [String], quality: Double, includeLive: Bool, includePNG: Bool = false) {
-        guard !working, hasAccess, !ids.isEmpty else { return }
+        guard !working, !deleting, hasAccess, !ids.isEmpty else { return }
         lastRun = (action, quality)
         working = true
         cancelling = false

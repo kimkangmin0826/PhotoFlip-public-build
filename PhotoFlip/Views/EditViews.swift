@@ -81,8 +81,8 @@ struct ReviewView: View {
 
     private var message: String {
         switch action {
-        case .flip: "선택한 기존 사진에 반전을 적용해요. PhotoFlip으로 이미 반전한 사진은 건너뜁니다."
-        case .undoFlip: "PhotoFlip의 최근 좌우반전을 해제하고, 적용 전 사진 방향으로 되돌려요."
+        case .flip: "선택한 기존 사진에 반전을 적용해요. 뽀또포토로 이미 반전한 사진은 건너뜁니다."
+        case .undoFlip: "뽀또포토의 최근 좌우반전을 해제하고, 적용 전 사진 방향으로 되돌려요."
         case .restoreOriginal: "최초 원본으로 복원하면 다른 앱과 사진 앱에서 적용한 편집도 제거될 수 있어요."
         case nil: "미리보기에서는 사진 보관함이 변경되지 않아요."
         }
@@ -288,7 +288,7 @@ struct SettingsView: View {
                     Text("이미지는 기기에서 처리해요. iCloud에 있는 사진은 Apple 사진 보관함에서 기기로 내려받을 수 있어요.")
                     Text("최초 원본으로 복원하면 자르기, 필터, 회전 등 모든 사진 편집이 제거될 수 있어요.")
                 }
-                Section("PhotoFlip · Princess Edition") {
+                Section("뽀또포토") {
                     LabeledContent("버전", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
                         .accessibilityIdentifier("app-version")
                 }

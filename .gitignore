@@ -11,3 +11,10 @@ xcuserdata/
 *.p12
 .env
 .env.*
+# Personal photos never belong in this public repository.
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[hH][eE][iI][cC]
+*.[pP][nN][gG]
+!PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+추억*

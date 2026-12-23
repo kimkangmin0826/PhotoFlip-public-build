@@ -310,7 +310,8 @@ final class PhotoPage: UIViewController, UIScrollViewDelegate, UIGestureRecogniz
         scroll.contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
     }
 
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+    // Zooming before the first image arrives would leave the page black.
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView.image == nil ? nil : imageView }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
 

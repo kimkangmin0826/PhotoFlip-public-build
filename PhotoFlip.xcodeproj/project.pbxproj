@@ -70,6 +70,30 @@
 			isa = PBXBuildFile;
 			fileRef = AA11BB22CC33DD44EE550004;
 		};
+		AA11BB22CC33DD44EE560001 /* build PhotoFlip/Models/Memory.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AA11BB22CC33DD44EE560002;
+		};
+		AA11BB22CC33DD44EE560003 /* build PhotoFlip/Services/MemoryStore.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AA11BB22CC33DD44EE560004;
+		};
+		AA11BB22CC33DD44EE560005 /* build PhotoFlip/Views/MemoriesView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AA11BB22CC33DD44EE560006;
+		};
+		AA11BB22CC33DD44EE560007 /* build PhotoFlip/Views/SlideshowView.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AA11BB22CC33DD44EE560008;
+		};
+		AA11BB22CC33DD44EE560009 /* build Tests/Core/MemoryTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AA11BB22CC33DD44EE560010;
+		};
+		AA11BB22CC33DD44EE560011 /* build Tests/iOS/MemoryStoreTests.swift */ = {
+			isa = PBXBuildFile;
+			fileRef = AA11BB22CC33DD44EE560012;
+		};
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -213,6 +237,42 @@
 			path = PhotoViewer.swift;
 			sourceTree = "<group>";
 		};
+		AA11BB22CC33DD44EE560002 /* file PhotoFlip/Models/Memory.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Memory.swift;
+			sourceTree = "<group>";
+		};
+		AA11BB22CC33DD44EE560004 /* file PhotoFlip/Services/MemoryStore.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MemoryStore.swift;
+			sourceTree = "<group>";
+		};
+		AA11BB22CC33DD44EE560006 /* file PhotoFlip/Views/MemoriesView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MemoriesView.swift;
+			sourceTree = "<group>";
+		};
+		AA11BB22CC33DD44EE560008 /* file PhotoFlip/Views/SlideshowView.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = SlideshowView.swift;
+			sourceTree = "<group>";
+		};
+		AA11BB22CC33DD44EE560010 /* file Tests/Core/MemoryTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MemoryTests.swift;
+			sourceTree = "<group>";
+		};
+		AA11BB22CC33DD44EE560012 /* file Tests/iOS/MemoryStoreTests.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = MemoryStoreTests.swift;
+			sourceTree = "<group>";
+		};
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -252,6 +312,7 @@
 			isa = PBXGroup;
 			children = (
 				269F3FEF930B1821B1A3F709,
+				AA11BB22CC33DD44EE560002,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -263,6 +324,7 @@
 				31454B805831D9652324F87C,
 				14ADD3CAFD6B74AF03AAF6B7,
 				E93E1D8DDBE38D18FA59A627,
+				AA11BB22CC33DD44EE560004,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -274,6 +336,8 @@
 				2E6BF56F3855EB37BAFCD865,
 				AA11BB22CC33DD44EE550002,
 				AA11BB22CC33DD44EE550004,
+				AA11BB22CC33DD44EE560008,
+				AA11BB22CC33DD44EE560006,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -292,6 +356,7 @@
 			isa = PBXGroup;
 			children = (
 				F0133D4B15D737AC55882833,
+				AA11BB22CC33DD44EE560010,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -301,6 +366,7 @@
 			children = (
 				C42789F4E269BFC79A4D7AB6,
 				6443538E8A953EA240C6F8E7,
+				AA11BB22CC33DD44EE560012,
 			);
 			path = iOS;
 			sourceTree = "<group>";
@@ -467,14 +533,18 @@
 			files = (
 				365105A7363828694F18B5DA,
 				BF0AF8DF8B839BD84FC33071,
+				AA11BB22CC33DD44EE560001,
 				1A8DDB3AB9F2F694C7C57677,
 				73AC09CDF65034080736DB45,
 				0C1E888546BB230A572D5F58,
 				F1E434BEDBB93597BA70547D,
+				AA11BB22CC33DD44EE560003,
 				256D21FC80076A1DEDB52E79,
 				701A84648C927BE178722025,
 				AA11BB22CC33DD44EE550001,
 				AA11BB22CC33DD44EE550003,
+				AA11BB22CC33DD44EE560007,
+				AA11BB22CC33DD44EE560005,
 			);
 			buildActionMask = 2147483647;
 			runOnlyForDeploymentPostprocessing = 0;
@@ -483,8 +553,10 @@
 			isa = PBXSourcesBuildPhase;
 			files = (
 				A867364E63B4E73904943689,
+				AA11BB22CC33DD44EE560009,
 				C5A3CF27D5E5629F9EDCE748,
 				29C16C466F88D599E7051240,
+				AA11BB22CC33DD44EE560011,
 			);
 			buildActionMask = 2147483647;
 			runOnlyForDeploymentPostprocessing = 0;
@@ -516,12 +588,12 @@
 		BE9AB54C25AA0AB257C9F9A2 /* PhotoFlipDebug */ = {
 			isa = XCBuildConfiguration;
 			name = Debug;
-			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 3; MARKETING_VERSION = 1.2.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 4; MARKETING_VERSION = 1.2.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
 		};
 		CB156A67500C1CF43497A95E /* PhotoFlipRelease */ = {
 			isa = XCBuildConfiguration;
 			name = Release;
-			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 3; MARKETING_VERSION = 1.2.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = com.photoflip.princess; PRODUCT_NAME = "$(TARGET_NAME)"; INFOPLIST_FILE = PhotoFlip/Resources/Info.plist; GENERATE_INFOPLIST_FILE = NO; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; TARGETED_DEVICE_FAMILY = 1; CURRENT_PROJECT_VERSION = 4; MARKETING_VERSION = 1.2.0; ENABLE_PREVIEWS = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks"); };
 		};
 		05476B9AF962ACBD151DA307 /* PhotoFlipTestsDebug */ = {
 			isa = XCBuildConfiguration;

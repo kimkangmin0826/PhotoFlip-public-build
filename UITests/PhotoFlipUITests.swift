@@ -1,6 +1,64 @@
 import XCTest
 
 final class PhotoFlipUITests: XCTestCase {
+    func testMemoriesSwitchKeepsGalleryState() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        grid.swipeUp()
+        app.buttons["선택 모드 켜기"].tap()
+        let photos = grid.cells.matching(identifier: "photo-cell")
+        XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
+        let tile = photos.allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(tile)
+        tile?.tap()
+        XCTAssertTrue(app.staticTexts["선택 1장"].waitForExistence(timeout: 5))
+        let before = photos.element(boundBy: 0).frame
+
+        app.buttons["memories-tab"].tap()
+        XCTAssertTrue(app.staticTexts["우리의 추억"].waitForExistence(timeout: 5))
+        let hand = app.buttons["선택 모드 끄기"]
+        XCTAssertFalse(hand.exists && hand.isHittable, "gallery tools must be hidden")
+        XCTAssertTrue(app.buttons["settings"].isHittable)
+
+        app.buttons["home-title"].tap()
+        XCTAssertTrue(app.buttons["선택 모드 끄기"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["선택 1장"].exists)
+        XCTAssertEqual(photos.element(boundBy: 0).frame, before, "the grid must not have moved")
+        #endif
+    }
+
+    func testSlideshowPlaysAndCloses() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-ui-test-no-permission", "-ui-test-memories"]
+        app.launch()
+        let tab = app.buttons["memories-tab"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 8))
+        tab.tap()
+        let card = app.descendants(matching: .any)["memory-year-2026"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        card.tap()
+        let position = app.descendants(matching: .any)["slideshow-position"].firstMatch
+        XCTAssertTrue(position.waitForExistence(timeout: 8))
+        func expect(_ text: String, timeout: TimeInterval = 5) {
+            let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: position)
+            XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: timeout), .completed, "expected \(text)")
+        }
+        // Advances by itself.
+        expect("2 / 3", timeout: 12)
+        app.buttons["slideshow-toggle"].tap()
+        app.buttons["slideshow-next"].tap()
+        expect("3 / 3")
+        app.buttons["slideshow-previous"].tap()
+        expect("2 / 3")
+        app.buttons["slideshow-restart"].tap()
+        expect("1 / 3")
+        app.buttons["slideshow-close"].tap()
+        XCTAssertTrue(app.buttons["memory-add"].waitForExistence(timeout: 5))
+    }
+
     func testSettingsShowsAppVersionAndPrivacy() {
         let app = XCUIApplication()
         app.launchArguments += ["-ui-test-no-permission"]
