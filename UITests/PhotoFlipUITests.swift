@@ -250,6 +250,68 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
+    // The seeded photos are PNG: by default the first request converts them, switched off they are skipped.
+    func testSelectionModeEndsOnlyWhenEveryFlipSucceeds() {
+        #if targetEnvironment(simulator)
+        for consent in [false, true] {
+            let app = XCUIApplication()
+            // No argument for the first case: the stored or default setting must be on.
+            if !consent { app.launchArguments += ["-convertLosslessFormats", "NO"] }
+            app.launch()
+            let grid = app.collectionViews["photo-grid"]
+            XCTAssertTrue(grid.waitForExistence(timeout: 12))
+            let photos = grid.cells.matching(identifier: "photo-cell")
+            XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
+            app.buttons["선택 모드 켜기"].tap()
+            photos.element(boundBy: 0).tap()
+            XCTAssertTrue(app.staticTexts["선택 1장"].waitForExistence(timeout: 5))
+            app.buttons["좌우반전"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["좌우반전"].waitForExistence(timeout: 5))
+            app.scrollViews.buttons["좌우반전"].firstMatch.tap()
+            if consent { answerSystem(app, "Modify") }
+            let done = app.buttons["확인"]
+            XCTAssertTrue(done.waitForExistence(timeout: 30))
+            done.tap()
+            let bar = app.descendants(matching: .any)["selection-bar"].firstMatch
+            if consent {
+                XCTAssertTrue(app.buttons["선택 모드 켜기"].waitForExistence(timeout: 5))
+                XCTAssertFalse(bar.exists)
+            } else {
+                XCTAssertTrue(app.buttons["선택 모드 끄기"].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.staticTexts["선택 1장"].exists, "a skipped photo stays selected for a retry")
+            }
+            app.terminate()
+        }
+        #endif
+    }
+
+    func testAutoConvertSettingSurvivesRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-ui-test-no-permission"]
+        func openToggle() -> XCUIElement {
+            app.launch()
+            XCTAssertTrue(app.buttons["settings"].waitForExistence(timeout: 8))
+            app.buttons["settings"].tap()
+            let toggle = app.switches["auto-convert"]
+            for _ in 0..<4 where !toggle.isHittable { app.swipeUp() }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            return toggle
+        }
+        func flipSwitch(_ toggle: XCUIElement) {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
+        var toggle = openToggle()
+        // This runs first on a freshly seeded simulator, where nothing is stored yet.
+        XCTAssertEqual(toggle.value as? String, "1", "conversion must be on by default")
+        flipSwitch(toggle)
+        let after = toggle.value as? String
+        XCTAssertEqual(after, "0")
+        app.terminate()
+        toggle = openToggle()
+        XCTAssertEqual(toggle.value as? String, after, "the choice was not kept")
+        flipSwitch(toggle)
+    }
+
     // Named to run last: it removes seeded photos.
     func testZDeleteAsksAndKeepsPhotosWhenRefused() {
         #if targetEnvironment(simulator)

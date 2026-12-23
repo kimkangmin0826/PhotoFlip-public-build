@@ -134,7 +134,7 @@ enum PhotoEditingService {
         return .ready(pending)
     }
 
-    static let pngConsentReason = "PNG·WebP·TIFF는 ‘다른 형식으로 저장’을 켜야 바꿔요. 8비트는 JPEG, 그보다 깊은 색은 10비트 HEIC로 저장해 색 깊이가 줄고 화질이 조금 손실될 수 있어요. 최초 원본 복원은 가능해요."
+    static let pngConsentReason = "PNG·WebP·TIFF는 ‘자동 변환’을 켜야 바꿔요. 8비트는 JPEG, 그보다 깊은 색은 10비트 HEIC로 저장해 색 깊이가 줄고 화질이 조금 손실될 수 있어요. 최초 원본 복원은 가능해요."
 
     static let liveConsentReason = "Live Photo는 ‘Live Photo 포함’을 켜야 반전해요. 움직임은 유지되지만 편집본의 HDR 밝기와 인물 사진의 심도 정보는 사라지거나 줄 수 있어요."
 

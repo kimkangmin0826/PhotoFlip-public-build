@@ -27,6 +27,8 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     @Published private(set) var total = 0
     @Published private(set) var download: Double?
     @Published var report: BatchReport?
+    // Goes up when a mirror run leaves nothing to retry, which ends selection mode.
+    @Published private(set) var completedFlips = 0
     @Published private(set) var deleting = false
 
     let images = PHCachingImageManager()
@@ -286,6 +288,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
         work = task
         Task {
             let result = await task.value
+            let cancelled = cancelling
             work = nil
             working = false
             cancelling = false
@@ -293,6 +296,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
             download = nil
             endBackgroundTask()
             setSelected(result.entries.lazy.filter { $0.outcome == .success }.map(\.id), to: false)
+            if action == .flip && !cancelled && result.allSucceeded && selected.isEmpty { completedFlips += 1 }
             refresh()
             report = result
         }

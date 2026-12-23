@@ -77,6 +77,8 @@ struct BatchReport: Sendable {
         entries.filter { if case .failed = $0.outcome { true } else { false } }.count
     }
 
+    var allSucceeded: Bool { !entries.isEmpty && entries.allSatisfy { $0.outcome == .success } }
+
     var skipped: Int {
         entries.filter { if case .skipped = $0.outcome { true } else { false } }.count
     }

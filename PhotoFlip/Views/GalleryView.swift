@@ -6,6 +6,7 @@ struct GalleryView: View {
     @ObservedObject var library: PhotoLibraryModel
     @AppStorage("jpegQuality") private var quality = 0.98
     @AppStorage("flipLivePhotos") private var includeLive = false
+    @AppStorage("convertLosslessFormats") private var convertFormats = true
     @ScaledMetric(relativeTo: .body) private var minimumTile = 99.0
     @Environment(\.openURL) private var openURL
     @State private var sheet: Sheet?
@@ -93,6 +94,10 @@ struct GalleryView: View {
                 }
             }
         }
+        .onChange(of: library.completedFlips) {
+            selecting = false
+            library.clearSelection()
+        }
         .task {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-ui-test-no-permission") { return }
@@ -105,7 +110,7 @@ struct GalleryView: View {
             case .review(let assets, let action):
                 ReviewView(assets: assets, action: action, library: library) { confirmed in
                     library.run(action: confirmed, ids: assets.map(\.localIdentifier), quality: quality,
-                                includeLive: includeLive)
+                                includeLive: includeLive, includePNG: convertFormats)
                     sheet = nil
                 }
             }

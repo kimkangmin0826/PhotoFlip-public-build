@@ -28,6 +28,17 @@ final class BatchTests: XCTestCase {
         }
     }
 
+    func testOnlyAFullySuccessfulBatchCounts() {
+        func report(_ outcomes: [BatchOutcome]) -> BatchReport {
+            BatchReport(entries: outcomes.enumerated().map { BatchEntry(id: String($0.offset), outcome: $0.element) })
+        }
+        XCTAssertTrue(report([.success, .success]).allSucceeded)
+        XCTAssertFalse(report([]).allSucceeded)
+        for other in [BatchOutcome.failed("x"), .skipped("y"), .cancelled] {
+            XCTAssertFalse(report([.success, other]).allSucceeded)
+        }
+    }
+
     func testDeduplicationAndPartialFailures() async {
         struct FixtureError: Error {}
         let report = await BatchProcessor.run(

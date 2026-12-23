@@ -124,11 +124,15 @@ struct ReviewView: View {
     }
 }
 
+private enum ConvertToggle {
+    static let title = "PNG·WebP·TIFF 자동 변환 (화질이 조금 줄 수 있어요)"
+}
+
 struct BatchView: View {
     @ObservedObject var library: PhotoLibraryModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage("flipLivePhotos") private var includeLive = false
-    @State private var includePNG = false
+    @AppStorage("convertLosslessFormats") private var convertFormats = true
 
     var body: some View {
         NavigationStack {
@@ -174,14 +178,14 @@ struct BatchView: View {
                             }
                         }
                         if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.pngConsentReason) }) {
-                            Toggle("PNG·WebP·TIFF를 다른 형식으로 저장 (화질이 조금 줄 수 있어요)", isOn: $includePNG)
+                            Toggle(ConvertToggle.title, isOn: $convertFormats)
                         }
                         if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.liveConsentReason) }) {
                             LiveToggle(isOn: $includeLive)
                         }
                         if !library.retryableIDs.isEmpty {
                             Button("실패·건너뜀 \(library.retryableIDs.count)장 다시 시도") {
-                                library.retry(includeLive: includeLive, includePNG: includePNG)
+                                library.retry(includeLive: includeLive, includePNG: convertFormats)
                             }
                             .frame(minHeight: 44)
                         }
@@ -256,6 +260,7 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @AppStorage("jpegQuality") private var quality = 0.98
     @AppStorage("appearance") private var appearance = "system"
+    @AppStorage("convertLosslessFormats") private var convertFormats = true
 
     var body: some View {
         NavigationStack {
@@ -282,7 +287,13 @@ struct SettingsView: View {
                 } header: {
                     Text("앱 설정")
                 } footer: {
-                    Text("반전 결과는 픽셀 크기를 유지하고 가능하면 원래 형식(JPEG·HEIC)으로 저장돼요. PNG는 JPEG 저장에 동의해야 바꿔요. 화질 설정은 JPEG·HEIC에 적용돼요.")
+                    Text("반전 결과는 픽셀 크기를 유지하고 가능하면 원래 형식(JPEG·HEIC)으로 저장돼요. 화질 설정은 JPEG·HEIC에 적용돼요.")
+                }
+                Section {
+                    Toggle("PNG·WebP·TIFF 자동 변환", isOn: $convertFormats)
+                        .accessibilityIdentifier("auto-convert")
+                } footer: {
+                    Text("이 형식은 그대로 저장할 수 없어요. 켜 두면 8비트는 JPEG, 더 깊은 색은 10비트 HEIC로 바꿔 반전해요. 색 깊이와 화질이 조금 줄 수 있고, 최초 원본 복원은 가능해요.")
                 }
                 Section("개인정보 및 복원") {
                     Text("이미지는 기기에서 처리해요. iCloud에 있는 사진은 Apple 사진 보관함에서 기기로 내려받을 수 있어요.")
