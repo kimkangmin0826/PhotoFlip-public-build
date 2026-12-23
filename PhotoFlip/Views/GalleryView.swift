@@ -82,6 +82,7 @@ struct GalleryView: View {
                         .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     .accessibilityHint("사진 갤러리로 돌아가요")
                     .accessibilityIdentifier("home-title")
                 }

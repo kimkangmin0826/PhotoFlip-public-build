@@ -277,7 +277,8 @@ final class PhotoPage: UIViewController, UIScrollViewDelegate, UIGestureRecogniz
             let degraded = info?[PHImageResultIsDegradedKey] as? Bool == true
             DispatchQueue.main.async {
                 guard let self else { return }
-                if let image {
+                // A preview of the zoom request must not replace the sharper picture already shown.
+                if let image, !degraded || self.imageView.image == nil {
                     self.imageView.image = image
                     if self.scroll.zoomScale == 1 { self.fit() }
                 }

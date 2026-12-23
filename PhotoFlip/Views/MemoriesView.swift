@@ -151,15 +151,20 @@ struct MemoryImportSources: View {
             guard !items.isEmpty else { return }
             picked = []
             run {
-                // shortcut: all originals are held in memory at once; add in batches if huge selections run out.
-                var data: [Data] = []
-                for item in items {
-                    guard let one = try await item.loadTransferable(type: Data.self) else {
+                // One original in memory at a time. The numbered names keep the picked order.
+                let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                var files: [URL] = []
+                for (position, item) in items.enumerated() {
+                    guard let data = try await item.loadTransferable(type: Data.self) else {
                         throw CocoaError(.fileReadUnknown)
                     }
-                    data.append(one)
+                    let file = folder.appending(path: String(position))
+                    try data.write(to: file)
+                    files.append(file)
                 }
-                try await store.add(data: data, year: year, title: title)
+                try await store.add(files: files, year: year, title: title)
             }
         }
         .alert("사진을 가져오지 못했어요", isPresented: Binding(get: { failure != nil },
