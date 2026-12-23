@@ -238,6 +238,122 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         return bytes as Data
     }
 
+    // Synthetic stand-ins for what cameras, messengers and downloads put in the library. Each is flipped,
+    // checked left against right, and restored to the very same bytes.
+    func testCommonPhotoTypesFlipAndRestore() async throws {
+        #if targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {
+            throw XCTSkip("별도 테스트 시뮬레이터에서 PHOTOFLIP_LIBRARY_TEST=1을 설정하세요.")
+        }
+        let srgb = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let colour = try halves(srgb, CGImageAlphaInfo.noneSkipLast)
+        let opaqueAlpha = try halves(srgb, CGImageAlphaInfo.premultipliedLast)
+        let grey = try halves(CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none)
+        let webP = try XCTUnwrap(Data(base64Encoded: "UklGRiwAAABXRUJQVlA4TB8AAAAvX8APAA8Q+z9N8x8V1LRtwJQ/6Y2gV0T/JwCT8/MAAA=="))
+        let palette = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAGAAAABAAQMAAADf+uBNAAAABlBMVEX/AAAAAE1Jzi8uAAAAH0lEQVR42u3HoQEAAAgDIPT/n7XafGA0ChjQjiRJviwJQwF/iJDOoAAAAABJRU5ErkJggg=="))
+        let tenBit = try CIContext().heif10Representation(
+            of: CIImage(cgImage: colour), colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)), options: [:])
+        // What a recent iPhone takes: Display P3 HEIC with an HDR gain map.
+        let gain = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 48, height: 32))
+        let gainMapped = try XCTUnwrap(CIContext().heifRepresentation(
+            of: CIImage(cgImage: colour), format: .RGBA8,
+            colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)), options: [.hdrGainMapImage: gain]))
+        let progressive: [CFString: Any] = [kCGImagePropertyJFIFDictionary: [kCGImagePropertyJFIFIsProgressive: true]]
+        let oldPhone: [CFString: Any] = [
+            kCGImagePropertyOrientation: 6,
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Apple", kCGImagePropertyTIFFModel: "iPhone 6",
+                                             kCGImagePropertyTIFFOrientation: 6]
+        ]
+        let fixtures: [(name: String, data: Data, needsConsent: Bool, rotated: Bool)] = [
+            ("old iPhone JPEG with EXIF rotation", try encoded(colour, .jpeg, oldPhone), false, true),
+            ("progressive JPEG without metadata", try encoded(colour, .jpeg, progressive), false, false),
+            ("greyscale JPEG", try encoded(grey, .jpeg), false, false),
+            ("10-bit SDR HEIC", tenBit, false, false),
+            ("recent iPhone HEIC with gain map", gainMapped, false, false),
+            ("PNG with an opaque alpha channel", try encoded(opaqueAlpha, .png), true, false),
+            ("palette PNG", palette, true, false),
+            ("WebP", webP, true, false),
+            ("TIFF", try encoded(colour, .tiff), true, false)
+        ]
+        // One failing type must not hide the others.
+        for fixture in fixtures {
+            do {
+                let id = try await create { $0.addResource(with: .photo, data: fixture.data, options: nil) }
+                if fixture.needsConsent {
+                    let unasked = try await edit(id, action: .flip)
+                    XCTAssertEqual(unasked, .skipped(PhotoEditingService.pngConsentReason), fixture.name)
+                }
+                let flipped = try await edit(id, action: .flip, includePNG: fixture.needsConsent)
+                XCTAssertEqual(flipped, .success, fixture.name)
+                guard flipped == .success else { continue }
+                let current = try await PhotoRequests.input(for: asset(id), network: false)
+                if fixture.rotated {
+                    try assertDimensions(current, width: 64, height: 96)
+                } else {
+                    let sides = try brightness(try XCTUnwrap(current.fullSizeImageURL))
+                    let before = try brightness(fixture.data)
+                    XCTAssertEqual(sides.left, before.right, accuracy: 40, fixture.name)
+                    XCTAssertEqual(sides.right, before.left, accuracy: 40, fixture.name)
+                }
+                let original = try XCTUnwrap(CGImageSourceCreateWithData(fixture.data as CFData, nil))
+                if ImageTransformService.auxiliaryKinds(of: original).contains("HDR") {
+                    let saved = try XCTUnwrap(CGImageSourceCreateWithURL(try XCTUnwrap(current.fullSizeImageURL) as CFURL, nil))
+                    XCTAssertTrue(ImageTransformService.auxiliaryKinds(of: saved).contains("HDR"), fixture.name)
+                }
+                let restored = try await edit(id, action: .restoreOriginal)
+                XCTAssertEqual(restored, .success, fixture.name)
+                let back = try await PhotoRequests.input(for: asset(id), network: false)
+                XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(back.fullSizeImageURL)), fixture.data, fixture.name)
+            } catch {
+                XCTFail("\(fixture.name): \(error)")
+            }
+        }
+        #else
+        throw XCTSkip("이 테스트는 격리된 시뮬레이터에서만 실행합니다.")
+        #endif
+    }
+
+    // Left half bright red, right half dark blue, so the sides differ in colour and in grey.
+    private func halves(_ space: CGColorSpace, _ alpha: CGImageAlphaInfo) throws -> CGImage {
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: space, bitmapInfo: alpha.rawValue))
+        for (x, red, blue) in [(0, CGFloat(1), CGFloat(0)), (48, CGFloat(0), CGFloat(0.3))] {
+            canvas.setFillColor(CGColor(srgbRed: red, green: 0, blue: blue, alpha: 1))
+            canvas.fill(CGRect(x: x, y: 0, width: 48, height: 64))
+        }
+        return try XCTUnwrap(canvas.makeImage())
+    }
+
+    private func encoded(_ image: CGImage, _ type: UTType, _ properties: [CFString: Any] = [:]) throws -> Data {
+        let bytes = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(bytes as CFMutableData, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return bytes as Data
+    }
+
+    private func brightness(_ url: URL) throws -> (left: Double, right: Double) {
+        try brightness(try Data(contentsOf: url))
+    }
+
+    // Sum of the three channels near the middle of each half.
+    private func brightness(_ data: Data) throws -> (left: Double, right: Double) {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        func sum(_ x: Int) throws -> Double {
+            let sample = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: image.height / 2, width: 1, height: 1)))
+            var pixel = [UInt8](repeating: 0, count: 4)
+            try pixel.withUnsafeMutableBytes { buffer in
+                let canvas = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                    bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+                canvas.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            return Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])
+        }
+        return (try sum(image.width / 4), try sum(image.width * 3 / 4))
+    }
+
     private func create(_ add: @escaping (PHAssetCreationRequest) -> Void) async throws -> String {
         var identifier: String?
         try await PHPhotoLibrary.shared().performChanges {

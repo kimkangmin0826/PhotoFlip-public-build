@@ -158,6 +158,8 @@ jobs:
               "testLeftoverCopiesAreRemovedOnlyWithAReadableIndex",
               "testDeepColourIsReportedWithFormatAndBitDepth",
               "testDeepP3PNGBecomesTenBitHEICAndIsMirrored",
+              "testOnlyRealTransparencyCounts",
+              "testCommonPhotoTypesFlipAndRestore",
               "testSelectionStateSurvivesScrolling",
               "testZDeleteAsksAndKeepsPhotosWhenRefused",
               "testZEmptyingTheLibraryClosesTheViewer",

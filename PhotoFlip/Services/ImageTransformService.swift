@@ -44,9 +44,13 @@ final class ImageTransformService {
     }
 
     // Keeps the container of the input so that PNG stays lossless and HEIC stays HEIC.
-    static func preferredType(of input: URL) -> UTType {
+    static func containerType(of input: URL) -> UTType? {
         let type = CGImageSourceCreateWithURL(input as CFURL, nil).flatMap(CGImageSourceGetType) as String?
-        switch type {
+        return type.flatMap { UTType($0) }
+    }
+
+    static func preferredType(of input: URL) -> UTType {
+        switch containerType(of: input)?.identifier {
         case UTType.png.identifier: return .png
         case UTType.heic.identifier, UTType.heif.identifier: return .heic
         default: return .jpeg
@@ -65,17 +69,30 @@ final class ImageTransformService {
         return "색 깊이가 8비트를 넘는 사진(\(type?.uppercased() ?? "알 수 없는 형식"), \(depth)비트)은 화질을 보존할 수 없어 지원하지 않아요."
     }
 
+    // Many editors and downloads write an alpha channel that hides nothing.
+    static func isOpaque(_ image: CGImage) -> Bool {
+        let width = image.width, height = image.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                     space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = canvas.data else { return false }
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        for index in stride(from: 3, to: width * height * 4, by: 4) where bytes[index] != 255 { return false }
+        return true
+    }
+
     func render(input: URL, orientation: Int32, output: URL, quality: Double, mirrorPixels: Bool = true,
                 as outputType: UTType = .jpeg) throws {
         try autoreleasepool {
             guard let orientation = CGImagePropertyOrientation(rawValue: UInt32(clamping: orientation)),
                   let source = CGImageSourceCreateWithURL(input as CFURL, nil),
                   let type = CGImageSourceGetType(source) else { throw PhotoError.input }
-            let supported = [UTType.jpeg, .heic, .heif, .png].map(\.identifier)
+            let supported = [UTType.jpeg, .heic, .heif, .png, .webP, .tiff].map(\.identifier)
             guard supported.contains(type as String),
                   CGImageSourceGetCount(source) == 1,  // spatial HEIC and animations hold more than one
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else {
-                throw PhotoError.unsupported("JPEG, HEIC, PNG 사진만 반전할 수 있어요. 공간 사진·애니메이션·RAW 형식은 지원하지 않아요.")
+                throw PhotoError.unsupported("JPEG, HEIC, PNG, WebP, TIFF 사진만 반전할 수 있어요. 공간 사진·애니메이션·RAW 형식은 지원하지 않아요.")
             }
             guard let width = properties[kCGImagePropertyPixelWidth as String] as? Int,
                   let height = properties[kCGImagePropertyPixelHeight as String] as? Int,
@@ -105,17 +122,20 @@ final class ImageTransformService {
             if #available(iOS 18, *), image.contentHeadroom > 1, !kinds.contains("HDR") {
                 throw PhotoError.unsupported("게인 맵이 없는 HDR 사진은 밝기를 보존할 수 없어 지원하지 않아요.")
             }
-            let tenBit = deep && outputType == .heic && type as String == UTType.png.identifier
+            // HEIC keeps ten bits without loss of depth; a deeper PNG or TIFF gets here only with consent.
+            let depth = properties[kCGImagePropertyDepth as String] as? Int ?? image.bitsPerComponent
+            let fromLossless = [UTType.png, .tiff].map(\.identifier).contains(type as String)
+            let tenBit = deep && outputType == .heic && (fromLossless || (depth <= 10 && kinds.isEmpty))
             // PQ and HLG are real HDR: ten bits of HEIC are not proven to keep it.
             let transfer = imageSpace.name as String? ?? ""
             if tenBit && (transfer.contains("PQ") || transfer.contains("HLG")) {
-                throw PhotoError.unsupported("HDR PNG는 밝기 보존을 확인할 수 없어 지원하지 않아요.")
+                throw PhotoError.unsupported("HDR(PQ·HLG) 사진은 밝기 보존을 확인할 수 없어 지원하지 않아요.")
             }
             if deep && outputType != .png && !tenBit {
                 throw PhotoError.unsupported(Self.deepColorReason(of: input) ?? "색 깊이가 8비트를 넘는 사진은 지원하지 않아요.")
             }
             let hasAlpha = (properties[kCGImagePropertyHasAlpha as String] as? Bool) == true
-            if hasAlpha && (outputType == .jpeg || tenBit) {
+            if hasAlpha && (outputType == .jpeg || tenBit) && !Self.isOpaque(image) {
                 throw PhotoError.unsupported("투명도를 보존할 수 없어 지원하지 않아요.")
             }
             guard imageSpace.model == .rgb || imageSpace.model == .monochrome || imageSpace.model == .indexed,

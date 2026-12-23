@@ -134,6 +134,17 @@ final class ImageTransformTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: jpeg.path))
     }
 
+    func testOnlyRealTransparencyCounts() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        canvas.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        XCTAssertTrue(ImageTransformService.isOpaque(try XCTUnwrap(canvas.makeImage())))
+        canvas.clear(CGRect(x: 3, y: 3, width: 1, height: 1))
+        XCTAssertFalse(ImageTransformService.isOpaque(try XCTUnwrap(canvas.makeImage())))
+    }
+
     func testPNGAndHEICKeepTheirFormatAndAreMirrored() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

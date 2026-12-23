@@ -174,7 +174,7 @@ struct BatchView: View {
                             }
                         }
                         if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.pngConsentReason) }) {
-                            Toggle("PNG를 다른 형식으로 저장 (화질이 조금 줄 수 있어요)", isOn: $includePNG)
+                            Toggle("PNG·WebP·TIFF를 다른 형식으로 저장 (화질이 조금 줄 수 있어요)", isOn: $includePNG)
                         }
                         if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.liveConsentReason) }) {
                             LiveToggle(isOn: $includeLive)
