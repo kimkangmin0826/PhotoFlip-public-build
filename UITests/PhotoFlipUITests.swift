@@ -79,7 +79,8 @@ final class PhotoFlipUITests: XCTestCase {
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let fullAccess = springboard.buttons["Allow Full Access"]
-        if fullAccess.waitForExistence(timeout: 12) {
+        // On a slow simulator the dialog can appear long after launch; missing it leaves every later test without access.
+        if fullAccess.waitForExistence(timeout: 60) {
             fullAccess.tap()
         }
         let settings = app.buttons["settings"]

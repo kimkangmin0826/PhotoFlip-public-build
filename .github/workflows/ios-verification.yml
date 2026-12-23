@@ -140,9 +140,6 @@ jobs:
             xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/$1.xcresult" > "$results/$1.json" || status=1
           }
           run_tests PhotoFlipUITests
-          # The UI suite has just verified the permission dialog. The integration tests must not
-          # depend on that side effect: without access every one of them waits until it times out.
-          xcrun simctl privacy "$(cat "$RUNNER_TEMP/device_id")" grant photos com.photoflip.princess
           run_tests PhotoFlipTests
           python3 - "$results" <<'PY'
           import json
