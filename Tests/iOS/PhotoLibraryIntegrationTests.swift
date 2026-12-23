@@ -239,8 +239,9 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
     }
 
     // Synthetic stand-ins for what cameras, messengers and downloads put in the library. Each is flipped,
-    // checked left against right, and restored. The stored original must stay byte for byte what was imported, and
-    // the restored photo must be what the library served before the edit (PhotoKit may serve a JPEG with extra metadata).
+    // checked left against right, and restored: the served photo and the stored original must be exactly what they
+    // were before the edit. On import PhotoKit keeps the bytes, except that it adds metadata to a JPEG, whose
+    // compressed image data must still be byte for byte the imported one.
     func testCommonPhotoTypesFlipAndRestore() async throws {
         #if targetEnvironment(simulator)
         guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {
@@ -282,10 +283,14 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
                 let id = try await create { $0.addResource(with: .photo, data: fixture.data, options: nil) }
                 let before = try await served(id)
                 if before != fixture.data { print("\(fixture.name): served \(before.count) bytes, imported \(fixture.data.count)") }
-                // Only JPEG may be served differently from the imported file.
-                if !fixture.name.contains("JPEG") { XCTAssertEqual(before, fixture.data, fixture.name) }
                 let importedOriginal = try await originalResource(id)
-                XCTAssertEqual(importedOriginal, fixture.data, fixture.name)
+                for stored in [before, importedOriginal] {
+                    if fixture.name.contains("JPEG") {
+                        XCTAssertEqual(try compressedImage(stored), try compressedImage(fixture.data), fixture.name)
+                    } else {
+                        XCTAssertEqual(stored, fixture.data, fixture.name)
+                    }
+                }
                 if fixture.needsConsent {
                     let unasked = try await edit(id, action: .flip)
                     XCTAssertEqual(unasked, .skipped(PhotoEditingService.pngConsentReason), fixture.name)
@@ -312,7 +317,7 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
                 let restoredBytes = try await served(id)
                 XCTAssertEqual(restoredBytes, before, fixture.name)
                 let keptOriginal = try await originalResource(id)
-                XCTAssertEqual(keptOriginal, fixture.data, fixture.name)
+                XCTAssertEqual(keptOriginal, importedOriginal, fixture.name)
             } catch {
                 XCTFail("\(fixture.name): \(error)")
             }
@@ -361,6 +366,17 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
             return Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])
         }
         return (try sum(image.width / 4), try sum(image.width * 3 / 4))
+    }
+
+    // Everything from the first scan on, skipping the header segments where metadata lives.
+    private func compressedImage(_ jpeg: Data) throws -> Data {
+        let bytes = [UInt8](jpeg)
+        var index = 2
+        while index + 3 < bytes.count, bytes[index] == 0xFF {
+            if bytes[index + 1] == 0xDA { return Data(bytes[index...]) }
+            index += 2 + (Int(bytes[index + 2]) << 8) + Int(bytes[index + 3])
+        }
+        throw PhotoError.input
     }
 
     private func served(_ id: String) async throws -> Data {
