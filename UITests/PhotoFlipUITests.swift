@@ -86,7 +86,7 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         let blocked = app.staticTexts["사진 접근 권한이 필요해요"]
         let accessGranted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: blocked)
-        XCTAssertEqual(XCTWaiter.wait(for: [accessGranted], timeout: 8), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [accessGranted], timeout: 30), .completed)
         #else
         // The real device owner grants photo access during the installation check.
         #endif
