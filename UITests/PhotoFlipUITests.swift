@@ -92,21 +92,29 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
         let tiles = grid.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '사진,'"))
         XCTAssertTrue(tiles.firstMatch.waitForExistence(timeout: 8))
-        app.buttons["선택 모드 켜기"].tap()
         func expectAll(selected: Bool) {
             let visible = tiles.allElementsBoundByIndex.filter { $0.isHittable }
             XCTAssertFalse(visible.isEmpty)
             XCTAssertTrue(visible.allSatisfy { $0.isSelected == selected }, "stale check mark, expected \(selected)")
         }
 
+        // In selection mode a one finger swipe selects, so scroll in viewing mode, which keeps the selection.
+        func changeSelection(_ change: () -> Void) {
+            app.buttons["선택 모드 켜기"].tap()
+            change()
+            app.buttons["선택 모드 끄기"].tap()
+        }
+
         grid.swipeUp()
         grid.swipeDown()
-        app.buttons["전체 선택 관리"].tap()
-        app.buttons["이 앨범 전체 선택"].tap()
+        changeSelection {
+            app.buttons["전체 선택 관리"].tap()
+            app.buttons["이 앨범 전체 선택"].tap()
+        }
         expectAll(selected: true)
         grid.swipeUp()
         expectAll(selected: true)
-        app.buttons["해제"].tap()
+        changeSelection { app.buttons["해제"].tap() }
         expectAll(selected: false)
         grid.swipeDown()
         expectAll(selected: false)
