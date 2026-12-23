@@ -101,6 +101,34 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         #endif
     }
 
+    // A target Photos cannot delete must stop the whole request before any system prompt.
+    @MainActor
+    func testDeleteRefusesWhenAnyTargetCannotBeDeleted() async throws {
+        #if targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {
+            throw XCTSkip("별도 테스트 시뮬레이터에서 PHOTOFLIP_LIBRARY_TEST=1을 설정하세요.")
+        }
+        let data = try fixtureJPEG()
+        var identifier: String?
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            request.addResource(with: .photo, data: data, options: nil)
+            identifier = request.placeholderForCreatedAsset?.localIdentifier
+        }
+        let id = try XCTUnwrap(identifier)
+        let count = PHAsset.fetchAssets(with: nil).count
+        let model = PhotoLibraryModel()
+        model.setSelected([id], to: true)
+
+        let result = await model.delete([id, "missing-asset"])
+        guard case .failed = result else { return XCTFail("a partly impossible delete must fail") }
+        XCTAssertEqual(PHAsset.fetchAssets(with: nil).count, count)
+        XCTAssertEqual(model.selected, [id])
+        #else
+        throw XCTSkip("이 테스트는 격리된 시뮬레이터에서만 실행합니다.")
+        #endif
+    }
+
     func testPNGScreenshotAndLivePhotoFlipInPlace() async throws {
         #if targetEnvironment(simulator)
         guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {

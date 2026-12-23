@@ -196,19 +196,6 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
         let photos = grid.cells.matching(identifier: "photo-cell")
         XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        func answerSystem(_ prefix: String) {
-            let predicate = NSPredicate(format: "label BEGINSWITH %@", prefix)
-            let system = springboard.buttons.matching(predicate).firstMatch
-            if system.waitForExistence(timeout: 8) { system.tap() }
-            else { app.buttons.matching(predicate).firstMatch.tap() }
-        }
-        func confirm() {
-            let button = app.alerts.buttons["삭제"]
-            XCTAssertTrue(button.waitForExistence(timeout: 5))
-            button.tap()
-        }
-
         // Viewer: refusing keeps the photo, allowing removes exactly one.
         photos.element(boundBy: 0).tap()
         let position = app.staticTexts["viewer-position"]
@@ -217,12 +204,12 @@ final class PhotoFlipUITests: XCTestCase {
         app.buttons["viewer-delete"].tap()
         app.alerts.buttons["취소"].tap()
         app.buttons["viewer-delete"].tap()
-        confirm()
-        answerSystem("Don")
+        confirm(app)
+        answerSystem(app, "Don")
         XCTAssertTrue(position.label.hasSuffix("/ \(total)"))
         app.buttons["viewer-delete"].tap()
-        confirm()
-        answerSystem("Delete")
+        confirm(app)
+        answerSystem(app, "Delete")
         let fewer = NSPredicate(format: "label ENDSWITH %@", "/ \(total - 1)")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fewer, object: position)], timeout: 10), .completed)
         app.buttons["닫기"].tap()
@@ -233,14 +220,61 @@ final class PhotoFlipUITests: XCTestCase {
         photos.element(boundBy: 1).tap()
         XCTAssertTrue(app.staticTexts["선택 2장"].waitForExistence(timeout: 5))
         app.buttons["delete-selected"].tap()
-        confirm()
-        answerSystem("Don")
+        confirm(app)
+        answerSystem(app, "Don")
         XCTAssertTrue(app.staticTexts["선택 2장"].waitForExistence(timeout: 5))
         app.buttons["delete-selected"].tap()
-        confirm()
-        answerSystem("Delete")
+        confirm(app)
+        answerSystem(app, "Delete")
         XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 10))
         #endif
+    }
+
+    // Named to run after the other delete test: it leaves the library empty. Split for the per test time limit.
+    func testZEmptyingTheLibraryClosesTheViewer() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        let photos = grid.cells.matching(identifier: "photo-cell")
+        XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
+
+        // All but one in bulk, then the very last one from the viewer.
+        app.buttons["선택 모드 켜기"].tap()
+        app.buttons["전체 선택 관리"].tap()
+        app.buttons["이 앨범 전체 선택"].tap()
+        photos.element(boundBy: 0).tap()
+        app.buttons["delete-selected"].tap()
+        confirm(app)
+        answerSystem(app, "Delete")
+        XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 20))
+        app.buttons["선택 모드 끄기"].tap()
+        XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
+        XCTAssertEqual(photos.count, 1)
+        photos.element(boundBy: 0).tap()
+        let position = app.staticTexts["viewer-position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 8))
+        XCTAssertEqual(position.label, "1 / 1")
+        app.buttons["viewer-delete"].tap()
+        confirm(app)
+        answerSystem(app, "Delete")
+        XCTAssertTrue(position.waitForNonExistence(timeout: 10), "the viewer must close with nothing left")
+        XCTAssertTrue(app.staticTexts["표시할 사진이 없어요"].waitForExistence(timeout: 10))
+        #endif
+    }
+
+    private func answerSystem(_ app: XCUIApplication, _ prefix: String) {
+        let predicate = NSPredicate(format: "label BEGINSWITH %@", prefix)
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons.matching(predicate).firstMatch
+        if system.waitForExistence(timeout: 8) { system.tap() }
+        else { app.buttons.matching(predicate).firstMatch.tap() }
+    }
+
+    private func confirm(_ app: XCUIApplication) {
+        let button = app.alerts.buttons["삭제"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.tap()
     }
 
     private func place(_ position: XCUIElement) -> Int {
