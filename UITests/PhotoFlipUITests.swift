@@ -295,9 +295,18 @@ final class PhotoFlipUITests: XCTestCase {
             app.buttons["좌우반전"].firstMatch.tap()
             XCTAssertTrue(app.navigationBars["좌우반전"].waitForExistence(timeout: 5))
             app.scrollViews.buttons["좌우반전"].firstMatch.tap()
-            if consent { answerSystem(app, "Modify") }
+            // iOS asks before modifying only in some configurations; a pending dialog would keep the result from showing.
+            if consent {
+                let modify = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+                    .buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Modify")).firstMatch
+                if modify.waitForExistence(timeout: 8) { modify.tap() }
+            }
             let done = app.buttons["확인"]
             XCTAssertTrue(done.waitForExistence(timeout: 30))
+            if consent {
+                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "실패·건너뜀")).count, 0,
+                               "the conversion must succeed with the setting on")
+            }
             if !consent {
                 // A retry keeps its targets: the skipped photo is run again and reported again.
                 let retry = app.buttons["실패·건너뜀 1장 다시 시도"]

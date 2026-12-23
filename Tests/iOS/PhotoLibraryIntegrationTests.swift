@@ -239,7 +239,8 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
     }
 
     // Synthetic stand-ins for what cameras, messengers and downloads put in the library. Each is flipped,
-    // checked left against right, and restored to the very same bytes.
+    // checked left against right, and restored. The stored original must stay byte for byte what was imported, and
+    // the restored photo must be what the library served before the edit (PhotoKit may serve a JPEG with extra metadata).
     func testCommonPhotoTypesFlipAndRestore() async throws {
         #if targetEnvironment(simulator)
         guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {
@@ -279,6 +280,10 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         for fixture in fixtures {
             do {
                 let id = try await create { $0.addResource(with: .photo, data: fixture.data, options: nil) }
+                let before = try await served(id)
+                if before != fixture.data { print("\(fixture.name): served \(before.count) bytes, imported \(fixture.data.count)") }
+                let importedOriginal = try await originalResource(id)
+                XCTAssertEqual(importedOriginal, fixture.data, fixture.name)
                 if fixture.needsConsent {
                     let unasked = try await edit(id, action: .flip)
                     XCTAssertEqual(unasked, .skipped(PhotoEditingService.pngConsentReason), fixture.name)
@@ -291,9 +296,9 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
                     try assertDimensions(current, width: 64, height: 96)
                 } else {
                     let sides = try brightness(try XCTUnwrap(current.fullSizeImageURL))
-                    let before = try brightness(fixture.data)
-                    XCTAssertEqual(sides.left, before.right, accuracy: 40, fixture.name)
-                    XCTAssertEqual(sides.right, before.left, accuracy: 40, fixture.name)
+                    let source = try brightness(fixture.data)
+                    XCTAssertEqual(sides.left, source.right, accuracy: 40, fixture.name)
+                    XCTAssertEqual(sides.right, source.left, accuracy: 40, fixture.name)
                 }
                 let original = try XCTUnwrap(CGImageSourceCreateWithData(fixture.data as CFData, nil))
                 if ImageTransformService.auxiliaryKinds(of: original).contains("HDR") {
@@ -302,8 +307,10 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
                 }
                 let restored = try await edit(id, action: .restoreOriginal)
                 XCTAssertEqual(restored, .success, fixture.name)
-                let back = try await PhotoRequests.input(for: asset(id), network: false)
-                XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(back.fullSizeImageURL)), fixture.data, fixture.name)
+                let restoredBytes = try await served(id)
+                XCTAssertEqual(restoredBytes, before, fixture.name)
+                let keptOriginal = try await originalResource(id)
+                XCTAssertEqual(keptOriginal, fixture.data, fixture.name)
             } catch {
                 XCTFail("\(fixture.name): \(error)")
             }
@@ -352,6 +359,22 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
             return Double(pixel[0]) + Double(pixel[1]) + Double(pixel[2])
         }
         return (try sum(image.width / 4), try sum(image.width * 3 / 4))
+    }
+
+    private func served(_ id: String) async throws -> Data {
+        let input = try await PhotoRequests.input(for: asset(id), network: false)
+        return try Data(contentsOf: try XCTUnwrap(input.fullSizeImageURL))
+    }
+
+    private func originalResource(_ id: String) async throws -> Data {
+        let resource = try XCTUnwrap(PHAssetResource.assetResources(for: try asset(id)).first { $0.type == .photo })
+        return try await withCheckedThrowingContinuation { continuation in
+            var data = Data()
+            PHAssetResourceManager.default().requestData(for: resource, options: nil,
+                                                         dataReceivedHandler: { data.append($0) }) { error in
+                if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: data) }
+            }
+        }
     }
 
     private func create(_ add: @escaping (PHAssetCreationRequest) -> Void) async throws -> String {

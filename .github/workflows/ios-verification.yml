@@ -311,7 +311,7 @@ jobs:
           [[ "$RUN" =~ ^[0-9]+$ ]]
           run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '"\(.conclusion) \(.head_sha) \(.path)"')"
           test "${run%%@*}" = "success $GITHUB_SHA .github/workflows/ios-verification.yml"
-          # An IPA-only run also succeeds, so both test steps must really have run and passed.
+          # An IPA-only run also succeeds, so every test step must really have run and passed.
           passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --jq '[.jobs[] | select(.name == "verify") | .steps[]
             | select(.name == "Run unit, UI and PhotoKit integration tests" or .name == "Run a photo access test alone on a fresh simulator"
               or .name == "Check the bottom bar on a small screen without a home indicator")
