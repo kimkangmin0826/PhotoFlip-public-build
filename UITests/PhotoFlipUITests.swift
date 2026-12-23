@@ -251,7 +251,7 @@ final class PhotoFlipUITests: XCTestCase {
     }
 
     // The seeded photos are PNG: by default the first request converts them, switched off they are skipped.
-    func testSelectionModeEndsOnlyWhenEveryFlipSucceeds() {
+    func testConfirmingAResultEndsSelectionMode() {
         #if targetEnvironment(simulator)
         for consent in [false, true] {
             let app = XCUIApplication()
@@ -271,15 +271,16 @@ final class PhotoFlipUITests: XCTestCase {
             if consent { answerSystem(app, "Modify") }
             let done = app.buttons["확인"]
             XCTAssertTrue(done.waitForExistence(timeout: 30))
-            done.tap()
-            let bar = app.descendants(matching: .any)["selection-bar"].firstMatch
-            if consent {
-                XCTAssertTrue(app.buttons["선택 모드 켜기"].waitForExistence(timeout: 5))
-                XCTAssertFalse(bar.exists)
-            } else {
-                XCTAssertTrue(app.buttons["선택 모드 끄기"].waitForExistence(timeout: 5))
-                XCTAssertTrue(app.staticTexts["선택 1장"].exists, "a skipped photo stays selected for a retry")
+            if !consent {
+                // A retry keeps its targets: the skipped photo is run again and reported again.
+                let retry = app.buttons["실패·건너뜀 1장 다시 시도"]
+                XCTAssertTrue(retry.waitForExistence(timeout: 5))
+                retry.tap()
+                XCTAssertTrue(retry.waitForExistence(timeout: 30), "the retry lost its target")
             }
+            done.tap()
+            XCTAssertTrue(app.buttons["선택 모드 켜기"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.descendants(matching: .any)["selection-bar"].firstMatch.exists)
             app.terminate()
         }
         #endif

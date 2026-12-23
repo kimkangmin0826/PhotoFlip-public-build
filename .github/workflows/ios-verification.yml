@@ -167,7 +167,7 @@ jobs:
               "testDeepP3PNGBecomesTenBitHEICAndIsMirrored",
               "testOnlyRealTransparencyCounts",
               "testOnlyAFullySuccessfulBatchCounts",
-              "testSelectionModeEndsOnlyWhenEveryFlipSucceeds",
+              "testConfirmingAResultEndsSelectionMode",
               "testAutoConvertSettingSurvivesRelaunch",
               "testCommonPhotoTypesFlipAndRestore",
               "testSelectionStateSurvivesScrolling",

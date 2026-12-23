@@ -94,7 +94,7 @@ struct GalleryView: View {
                 }
             }
         }
-        .onChange(of: library.completedFlips) {
+        .onChange(of: library.selectionExits) {
             selecting = false
             library.clearSelection()
         }

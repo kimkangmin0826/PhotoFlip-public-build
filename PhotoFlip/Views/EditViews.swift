@@ -189,7 +189,11 @@ struct BatchView: View {
                             }
                             .frame(minHeight: 44)
                         }
-                        Button("확인") { dismiss() }.buttonStyle(RoseButton())
+                        Button("확인") {
+                            library.endSelectionMode()
+                            dismiss()
+                        }
+                        .buttonStyle(RoseButton())
                     }
                 }
                 .padding(22)
