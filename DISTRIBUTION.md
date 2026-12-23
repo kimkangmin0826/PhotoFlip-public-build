@@ -71,7 +71,7 @@ GitHub Pages나 별도 서버는 필요 없습니다.
 - 무료 표준 러너만 씁니다: `macos-26`, `macos-15`, `macos-26-intel`, `macos-15-intel`.
 - arm64 러너는 용량 부족으로 15분 뒤 취소될 수 있습니다([actions/runner-images#15291](https://github.com/actions/runner-images/issues/15291)). 코드 문제가 아니며 다른 러너로 다시 실행합니다.
 - UI 테스트 실행기가 시작하지 못하면 새 시뮬레이터에서 1회만 재시도합니다. 테스트가 하나라도 실행된 뒤의 실패는 재시도하지 않습니다.
-- UI 테스트는 이름순으로 실행됩니다. 앱을 켜는 새 테스트는 `testGrantFullPhotoLibraryAccess`보다 뒤에 오는 이름이어야 합니다.
+- 사진 권한은 UI 테스트의 `setUp`이 처리합니다. 테스트 이름과 실행 순서에 의존하지 않으며, CI가 권한이 필요한 테스트 하나를 새 시뮬레이터에서 단독 실행해 확인합니다.
 - Intel 러너는 느립니다(2026-12-24 `macos-15-intel`: 앱 첫 실행 83초). 게시용 전체 실행은 arm64를 우선합니다.
 - `tests=false`는 실기기 시험용 IPA만 만들며 게시할 수 없습니다.
 

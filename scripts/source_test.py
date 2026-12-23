@@ -30,6 +30,18 @@ with tempfile.TemporaryDirectory() as folder:
     build(ipa(root / "b.ipa", "1.1.1"), "o/r", root / "one/apps.json", root / "two", "second")
     versions = json.loads((root / "two/apps.json").read_text())["apps"][0]["versions"]
     assert [v["version"] for v in versions] == ["1.1.1", "1.1.0"]
+    first = json.loads((root / "one/apps.json").read_text())["apps"][0]["versions"][0]
+    assert versions[1] == first, "a published version must be kept unchanged"
+    # versions compare as numbers, not as text
+    build(ipa(root / "e.ipa", "1.10.0"), "o/r", root / "two/apps.json", root / "three", "ten")
+    assert refused(ipa(root / "f.ipa", "1.9.0"), "o/r", root / "three/apps.json", root / "x", "older than 1.10")
+    # a broken previous source stops the publish instead of dropping the history
+    (root / "broken.json").write_text("{")
+    try:
+        build(root / "e.ipa", "o/r", root / "broken.json", root / "y", "broken")
+        raise AssertionError("broken source was accepted")
+    except json.JSONDecodeError:
+        assert not (root / "y/apps.json").exists()
     assert versions[0]["size"] == (root / "two/PhotoFlip-1.1.1.ipa").stat().st_size
     assert versions[0]["downloadURL"].endswith("/v1.1.1/PhotoFlip-1.1.1.ipa")
     digest = hashlib.sha256((root / "two/PhotoFlip-1.1.1.ipa").read_bytes()).hexdigest()

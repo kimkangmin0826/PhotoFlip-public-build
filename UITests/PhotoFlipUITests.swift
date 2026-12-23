@@ -1,6 +1,37 @@
 import XCTest
 
 final class PhotoFlipUITests: XCTestCase {
+    private static var photoAccessAnswered = false
+
+    // The app asks for photo access on launch, even with -ui-test-no-permission, and any test can be the
+    // first one (run alone, renamed or newly added). So no test may rely on another having answered.
+    override func setUp() {
+        super.setUp()
+        #if targetEnvironment(simulator)
+        // XCTest would otherwise answer a late dialog with "Don't Allow".
+        addUIInterruptionMonitor(withDescription: "photo access") { alert in
+            let allow = alert.buttons["Allow Full Access"]
+            guard allow.exists else { return false }
+            allow.tap()
+            return true
+        }
+        // testGrantFullPhotoLibraryAccess answers the dialog itself and checks the result.
+        guard !Self.photoAccessAnswered, !name.contains("testGrantFullPhotoLibraryAccess") else { return }
+        let app = XCUIApplication()
+        app.launch()
+        allowPhotoAccessIfAsked()
+        app.terminate()
+        #endif
+    }
+
+    private func allowPhotoAccessIfAsked() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"]
+        if allow.waitForExistence(timeout: 12) {
+            allow.tap()
+        }
+        Self.photoAccessAnswered = true
+    }
+
     func testMemoriesSwitchKeepsGalleryState() {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
@@ -77,11 +108,7 @@ final class PhotoFlipUITests: XCTestCase {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
         app.launch()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let fullAccess = springboard.buttons["Allow Full Access"]
-        if fullAccess.waitForExistence(timeout: 12) {
-            fullAccess.tap()
-        }
+        allowPhotoAccessIfAsked()
         let settings = app.buttons["settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         let blocked = app.staticTexts["사진 접근 권한이 필요해요"]
@@ -251,7 +278,6 @@ final class PhotoFlipUITests: XCTestCase {
     }
 
     // The seeded photos are PNG: by default the first request converts them, switched off they are skipped.
-    // Named to run after testGrantFullPhotoLibraryAccess: it needs the photo access granted there.
     func testResultConfirmationEndsSelectionMode() {
         #if targetEnvironment(simulator)
         for consent in [false, true] {
@@ -287,8 +313,6 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
-    // Named to run after testGrantFullPhotoLibraryAccess: registering the library observer asks for access even with
-    // -ui-test-no-permission, and an unanswered dialog is dismissed with "Don't Allow".
     func testSettingAutoConvertSurvivesRelaunch() {
         let app = XCUIApplication()
         app.launchArguments += ["-ui-test-no-permission"]

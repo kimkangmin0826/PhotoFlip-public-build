@@ -131,6 +131,7 @@ jobs:
                   file.write(png)
           PY
           export SEED_DIR="$seed"
+          echo "SEED_DIR=$seed" >> "$GITHUB_ENV"
           bash scripts/boot_simulator.sh
           results="$RUNNER_TEMP/photoflip-artifacts"
           status=0
@@ -202,6 +203,20 @@ jobs:
               path.unlink()
           PY
           exit "$status"
+
+      - name: Run a photo access test alone on a fresh simulator
+        if: ${{ inputs.tests }}
+        env:
+          DEVICE_TYPE: ${{ steps.simulator.outputs.device_type }}
+          RUNTIME: ${{ steps.simulator.outputs.runtime }}
+        run: |
+          set -euo pipefail
+          # Proves that a test needing access does not depend on test order or an earlier grant.
+          xcrun simctl shutdown all
+          bash scripts/boot_simulator.sh
+          test_plan="$(find "$RUNNER_TEMP/photoflip-tests/Build/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
+          bash scripts/ui_tests.sh alone "$test_plan" \
+            -only-testing:PhotoFlipUITests/PhotoFlipUITests/testResultConfirmationEndsSelectionMode
 
       - name: Check the bottom bar on a small screen without a home indicator
         if: ${{ inputs.tests }}
@@ -298,9 +313,10 @@ jobs:
           test "${run%%@*}" = "success $GITHUB_SHA .github/workflows/ios-verification.yml"
           # An IPA-only run also succeeds, so both test steps must really have run and passed.
           passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --jq '[.jobs[] | select(.name == "verify") | .steps[]
-            | select(.name == "Run unit, UI and PhotoKit integration tests" or .name == "Check the bottom bar on a small screen without a home indicator")
+            | select(.name == "Run unit, UI and PhotoKit integration tests" or .name == "Run a photo access test alone on a fresh simulator"
+              or .name == "Check the bottom bar on a small screen without a home indicator")
             | select(.conclusion == "success")] | length')"
-          test "$passed" = 2
+          test "$passed" = 3
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: PhotoFlip-iOS
