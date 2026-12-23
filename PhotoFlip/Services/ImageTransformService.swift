@@ -54,6 +54,7 @@ final class ImageTransformService {
     }
 
     // More than 8 bits cannot be saved losslessly: Photos only takes JPEG or HEIC back from these edits.
+    // An SDR PNG may still go to 10-bit HEIC with consent; everything else deeper than 8 bits is refused.
     // The message carries what was read, so a screenshot is enough to tell why a photo was refused.
     static func deepColorReason(of input: URL) -> String? {
         guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
@@ -88,7 +89,9 @@ final class ImageTransformService {
                 throw PhotoError.storage
             }
             #if !targetEnvironment(simulator)
-            let memoryNeeded = max(36_000_000, pixels * 10)
+            // Deep colour decodes to twice the bytes per pixel.
+            let perPixel: Int64 = (properties[kCGImagePropertyDepth as String] as? Int ?? 8) > 8 ? 20 : 10
+            let memoryNeeded = max(36_000_000, pixels * perPixel)
             guard UInt64(os_proc_available_memory()) >= UInt64(memoryNeeded) else { throw PhotoError.storage }
             #endif
             let kinds = Self.auxiliaryKinds(of: source)
@@ -102,11 +105,17 @@ final class ImageTransformService {
             if #available(iOS 18, *), image.contentHeadroom > 1, !kinds.contains("HDR") {
                 throw PhotoError.unsupported("게인 맵이 없는 HDR 사진은 밝기를 보존할 수 없어 지원하지 않아요.")
             }
-            if deep && outputType != .png {
+            let tenBit = deep && outputType == .heic && type as String == UTType.png.identifier
+            // PQ and HLG are real HDR: ten bits of HEIC are not proven to keep it.
+            let transfer = imageSpace.name as String? ?? ""
+            if tenBit && (transfer.contains("PQ") || transfer.contains("HLG")) {
+                throw PhotoError.unsupported("HDR PNG는 밝기 보존을 확인할 수 없어 지원하지 않아요.")
+            }
+            if deep && outputType != .png && !tenBit {
                 throw PhotoError.unsupported(Self.deepColorReason(of: input) ?? "색 깊이가 8비트를 넘는 사진은 지원하지 않아요.")
             }
             let hasAlpha = (properties[kCGImagePropertyHasAlpha as String] as? Bool) == true
-            if hasAlpha && outputType == .jpeg {
+            if hasAlpha && (outputType == .jpeg || tenBit) {
                 throw PhotoError.unsupported("투명도를 보존할 수 없어 지원하지 않아요.")
             }
             guard imageSpace.model == .rgb || imageSpace.model == .monochrome || imageSpace.model == .indexed,
@@ -156,6 +165,8 @@ final class ImageTransformService {
                 case .png:
                     try context.writePNGRepresentation(of: result, to: output, format: deep ? .RGBA16 : .RGBA8,
                                                        colorSpace: colorSpace, options: options)
+                case .heic where tenBit:
+                    try context.writeHEIF10Representation(of: result, to: output, colorSpace: colorSpace, options: options)
                 case .heic:
                     try context.writeHEIFRepresentation(of: result, to: output, format: .RGBA8,
                                                         colorSpace: colorSpace, options: options)
@@ -167,7 +178,8 @@ final class ImageTransformService {
                   let info = CGImageSourceCopyPropertiesAtIndex(saved, 0, nil) as? [String: Any],
                   info[kCGImagePropertyPixelWidth as String] as? Int == Int(result.extent.width),
                   info[kCGImagePropertyPixelHeight as String] as? Int == Int(result.extent.height),
-                  (info[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1 else { throw PhotoError.output }
+                  (info[kCGImagePropertyOrientation as String] as? Int ?? 1) == 1,
+                  !tenBit || (info[kCGImagePropertyDepth as String] as? Int ?? 0) >= 10 else { throw PhotoError.output }
             // Never save a photo that silently lost its HDR or portrait data.
             guard Self.auxiliaryKinds(of: saved).isSuperset(of: kinds) else {
                 throw PhotoError.unsupported("HDR·인물 보조 데이터를 그대로 보존할 수 없어 바꾸지 않았어요.")

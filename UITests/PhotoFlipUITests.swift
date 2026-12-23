@@ -141,7 +141,7 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
-    // Tiles that were off screen when the selection changed must not keep their old check mark.
+    // Leaving selection mode drops the selection, including check marks on tiles that are off screen.
     func testSelectionStateSurvivesScrolling() {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
@@ -156,25 +156,22 @@ final class PhotoFlipUITests: XCTestCase {
             XCTAssertTrue(visible.allSatisfy { $0.isSelected == selected }, "stale check mark, expected \(selected)")
         }
 
-        // In selection mode a one finger swipe selects, so scroll in viewing mode, which keeps the selection.
-        func changeSelection(_ change: () -> Void) {
-            app.buttons["선택 모드 켜기"].tap()
-            change()
-            app.buttons["선택 모드 끄기"].tap()
-        }
-
         grid.swipeUp()
         grid.swipeDown()
-        changeSelection {
-            app.buttons["전체 선택 관리"].tap()
-            app.buttons["이 앨범 전체 선택"].tap()
-        }
+        let before = tiles.allElementsBoundByIndex.map(\.frame)
+        app.buttons["선택 모드 켜기"].tap()
+        app.buttons["전체 선택 관리"].tap()
+        app.buttons["이 앨범 전체 선택"].tap()
         expectAll(selected: true)
+        app.buttons["선택 모드 끄기"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["selection-bar"].firstMatch.exists)
+        expectAll(selected: false)
+        XCTAssertEqual(tiles.allElementsBoundByIndex.map(\.frame), before, "leaving the mode moved the grid")
         grid.swipeUp()
-        expectAll(selected: true)
-        changeSelection { app.buttons["해제"].tap() }
         expectAll(selected: false)
         grid.swipeDown()
+        app.buttons["선택 모드 켜기"].tap()
+        XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 5))
         expectAll(selected: false)
         #endif
     }

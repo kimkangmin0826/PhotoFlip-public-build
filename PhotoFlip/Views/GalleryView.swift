@@ -215,6 +215,8 @@ struct GalleryView: View {
             }
             Button {
                 selecting.toggle()
+                // Leaving the mode drops the selection, so the next time starts from nothing.
+                if !selecting { library.clearSelection() }
             } label: {
                 Image(systemName: selecting ? "hand.draw.fill" : "hand.draw")
                     .foregroundStyle(selecting ? Princess.onAccent : Color.secondary)

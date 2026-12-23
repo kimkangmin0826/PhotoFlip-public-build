@@ -163,18 +163,27 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         XCTAssertEqual(ImageTransformService.preferredType(of: try XCTUnwrap(original.fullSizeImageURL)), .png)
         XCTAssertEqual(PHAsset.fetchAssets(with: nil).count, count)
 
-        // A 16-bit PNG is refused up front, whether or not JPEG was allowed, and stays untouched.
+        // A 16-bit SDR PNG needs consent, becomes a 10-bit HEIC, and the original PNG comes back byte for byte.
         let deepData = try deepPNG()
         let deep = try await create { $0.addResource(with: .photo, data: deepData, options: nil) }
-        for consent in [false, true] {
-            guard case .skipped(let reason) = try await edit(deep, action: .flip, includePNG: consent) else {
-                return XCTFail("a 16-bit PNG must be skipped")
-            }
-            XCTAssertNotEqual(reason, PhotoEditingService.pngConsentReason)
-            XCTAssertTrue(reason.contains("16비트"), reason)
+        let deepUnasked = try await edit(deep, action: .flip)
+        XCTAssertEqual(deepUnasked, .skipped(PhotoEditingService.pngConsentReason))
+        for action in [EditAction.flip, .undoFlip, .flip] {
+            let outcome = try await edit(deep, action: action, includePNG: true)
+            XCTAssertEqual(outcome, .success)
+            let current = try await PhotoRequests.input(for: asset(deep), network: false)
+            try assertLeftSideIsRed(current, red: action == .undoFlip)
+            let url = try XCTUnwrap(current.fullSizeImageURL)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let info = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])
+            XCTAssertEqual(CGImageSourceGetType(source) as String?, UTType.heic.identifier)
+            XCTAssertGreaterThanOrEqual(info[kCGImagePropertyDepth as String] as? Int ?? 0, 10)
+            try assertDimensions(current, width: 96, height: 64)
         }
-        let untouched = try await adjustmentData(deep)
-        XCTAssertNil(untouched)
+        let deepRestored = try await edit(deep, action: .restoreOriginal)
+        XCTAssertEqual(deepRestored, .success)
+        let back = try await PhotoRequests.input(for: asset(deep), network: false)
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(back.fullSizeImageURL)), deepData)
 
         let heicBytes = NSMutableData()
         let heicDestination = try XCTUnwrap(CGImageDestinationCreateWithData(heicBytes as CFMutableData, UTType.heic.identifier as CFString, 1, nil))
@@ -210,9 +219,14 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         #endif
     }
 
+    // 16-bit Display P3, left half red and right half blue, like the screenshots that were refused.
     private func deepPNG() throws -> Data {
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let provider = try XCTUnwrap(CGDataProvider(data: Data(repeating: 0x7f, count: 96 * 64 * 6) as CFData))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        var pixels: [UInt8] = []
+        for _ in 0..<64 {
+            for x in 0..<96 { pixels += x < 48 ? [0xff, 0xff, 0, 0, 0, 0] : [0, 0, 0, 0, 0xff, 0xff] }
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
         let image = try XCTUnwrap(CGImage(width: 96, height: 64, bitsPerComponent: 16, bitsPerPixel: 48,
             bytesPerRow: 576, space: space,
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Big.rawValue),

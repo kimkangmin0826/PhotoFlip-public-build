@@ -157,6 +157,8 @@ jobs:
               "testFailedImportLeavesNothingBehind",
               "testLeftoverCopiesAreRemovedOnlyWithAReadableIndex",
               "testDeepColourIsReportedWithFormatAndBitDepth",
+              "testDeepP3PNGBecomesTenBitHEICAndIsMirrored",
+              "testSelectionStateSurvivesScrolling",
               "testZDeleteAsksAndKeepsPhotosWhenRefused",
               "testZEmptyingTheLibraryClosesTheViewer",
               "testViewerOrderIsOldestFirstAndSurvivesDeletion",

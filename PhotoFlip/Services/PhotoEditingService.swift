@@ -99,12 +99,14 @@ enum PhotoEditingService {
             let renderedURL: URL
             if output.supportedRenderedContentTypes.contains(type) {
                 renderedURL = try output.renderedContentURL(for: type)
-            } else if type == .png, let reason = ImageTransformService.deepColorReason(of: inputURL) {
-                // Asking for JPEG consent first would only lead to this refusal.
-                return .skip(reason)
             } else if type == .png && !includePNG {
-                // JPEG turns a lossless original into a lossy edit, so it needs consent.
+                // Any other container turns a lossless original into a lossy edit, so it needs consent.
                 return .skip(pngConsentReason)
+            } else if type == .png, let reason = ImageTransformService.deepColorReason(of: inputURL) {
+                // JPEG would cut the picture to 8 bits; 10-bit HEIC is the only other thing Photos accepts.
+                guard output.supportedRenderedContentTypes.contains(.heic) else { return .skip(reason) }
+                type = .heic
+                renderedURL = try output.renderedContentURL(for: .heic)
             } else {
                 type = .jpeg
                 renderedURL = output.renderedContentURL
@@ -127,7 +129,7 @@ enum PhotoEditingService {
         return .ready(pending)
     }
 
-    static let pngConsentReason = "PNG는 ‘PNG를 JPEG로 저장’을 켜야 바꿔요. 편집본은 화질이 조금 줄 수 있고, 원본 복원은 가능해요."
+    static let pngConsentReason = "PNG는 ‘PNG를 다른 형식으로 저장’을 켜야 바꿔요. 8비트는 JPEG, 그보다 깊은 색은 10비트 HEIC로 저장해 색 깊이가 줄고 화질이 조금 손실될 수 있어요. 최초 원본 복원은 가능해요."
 
     static let liveConsentReason = "Live Photo는 ‘Live Photo 포함’을 켜야 반전해요. 움직임은 유지되지만 편집본의 HDR 밝기와 인물 사진의 심도 정보는 사라지거나 줄 수 있어요."
 

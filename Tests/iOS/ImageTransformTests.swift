@@ -98,6 +98,42 @@ final class ImageTransformTests: XCTestCase {
         XCTAssertNil(ImageTransformService.deepColorReason(of: directory.appendingPathComponent("plain.png")))
     }
 
+    func testDeepP3PNGBecomesTenBitHEICAndIsMirrored() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        var pixels: [UInt8] = []
+        for _ in 0..<64 {
+            for x in 0..<96 { pixels += x < 48 ? [0xff, 0xff, 0, 0, 0, 0] : [0, 0, 0, 0, 0xff, 0xff] }
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
+        let deep = try XCTUnwrap(CGImage(width: 96, height: 64, bitsPerComponent: 16, bitsPerPixel: 48,
+            bytesPerRow: 576, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Big.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let source = directory.appendingPathComponent("deep.png")
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(source as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, deep, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        let output = directory.appendingPathComponent("out.heic")
+        try ImageTransformService().render(input: source, orientation: 1, output: output, quality: 0.98, as: .heic)
+        let saved = try XCTUnwrap(CGImageSourceCreateWithURL(output as CFURL, nil))
+        let info = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(saved, 0, nil) as? [String: Any])
+        XCTAssertGreaterThanOrEqual(info[kCGImagePropertyDepth as String] as? Int ?? 0, 10)
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(saved, 0, nil))
+        XCTAssertEqual(image.width, 96)
+        XCTAssertEqual(image.height, 64)
+        let name = image.colorSpace?.name as String? ?? ""
+        XCTAssertTrue(name.contains("P3"), name)
+        XCTAssertLessThan(try red(image, x: 10), 60)
+        XCTAssertGreaterThan(try red(image, x: 80), 200)
+
+        let jpeg = directory.appendingPathComponent("out.jpg")
+        XCTAssertThrowsError(try ImageTransformService().render(input: source, orientation: 1, output: jpeg, quality: 0.98))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: jpeg.path))
+    }
+
     func testPNGAndHEICKeepTheirFormatAndAreMirrored() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
