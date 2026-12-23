@@ -37,7 +37,8 @@ struct SlideshowView: View {
         .foregroundStyle(.white)
         .tint(.white)
         .background(Color.black.ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
+        // Unlike the environment value, this also turns the status bar text light.
+        .preferredColorScheme(.dark)
         .task(id: wanted.map(\.id)) { await load() }
         .task { await play() }
         .onAppear { if photos.isEmpty { dismiss() } }
