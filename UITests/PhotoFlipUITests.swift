@@ -304,8 +304,9 @@ final class PhotoFlipUITests: XCTestCase {
             let done = app.buttons["확인"]
             XCTAssertTrue(done.waitForExistence(timeout: 30))
             if consent {
-                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "실패·건너뜀")).count, 0,
-                               "the conversion must succeed with the setting on")
+                // Shown only when every photo succeeded; a failed, skipped or cancelled one changes the text.
+                XCTAssertTrue(app.staticTexts["짜잔! 사진 편집이 완료됐어요 💕"].waitForExistence(timeout: 5),
+                              "the conversion must succeed with the setting on")
             }
             if !consent {
                 // A retry keeps its targets: the skipped photo is run again and reported again.

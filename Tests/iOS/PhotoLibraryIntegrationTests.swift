@@ -282,6 +282,8 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
                 let id = try await create { $0.addResource(with: .photo, data: fixture.data, options: nil) }
                 let before = try await served(id)
                 if before != fixture.data { print("\(fixture.name): served \(before.count) bytes, imported \(fixture.data.count)") }
+                // Only JPEG may be served differently from the imported file.
+                if !fixture.name.contains("JPEG") { XCTAssertEqual(before, fixture.data, fixture.name) }
                 let importedOriginal = try await originalResource(id)
                 XCTAssertEqual(importedOriginal, fixture.data, fixture.name)
                 if fixture.needsConsent {
