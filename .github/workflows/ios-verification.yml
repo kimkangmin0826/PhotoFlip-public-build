@@ -180,7 +180,7 @@ jobs:
               "testOnlyRealTransparencyCounts",
               "testOnlyAFullySuccessfulBatchCounts",
               "testResultConfirmationEndsSelectionMode",
-              "testAutoConvertSettingSurvivesRelaunch",
+              "testSettingAutoConvertSurvivesRelaunch",
               "testCommonPhotoTypesFlipAndRestore",
               "testSelectionStateSurvivesScrolling",
               "testZDeleteAsksAndKeepsPhotosWhenRefused",

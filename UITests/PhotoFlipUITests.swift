@@ -79,8 +79,7 @@ final class PhotoFlipUITests: XCTestCase {
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let fullAccess = springboard.buttons["Allow Full Access"]
-        // On a slow simulator the dialog can appear long after launch; missing it leaves every later test without access.
-        if fullAccess.waitForExistence(timeout: 60) {
+        if fullAccess.waitForExistence(timeout: 12) {
             fullAccess.tap()
         }
         let settings = app.buttons["settings"]
@@ -288,7 +287,9 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
-    func testAutoConvertSettingSurvivesRelaunch() {
+    // Named to run after testGrantFullPhotoLibraryAccess: registering the library observer asks for access even with
+    // -ui-test-no-permission, and an unanswered dialog is dismissed with "Don't Allow".
+    func testSettingAutoConvertSurvivesRelaunch() {
         let app = XCUIApplication()
         app.launchArguments += ["-ui-test-no-permission"]
         func openToggle() -> XCUIElement {
@@ -304,7 +305,7 @@ final class PhotoFlipUITests: XCTestCase {
             toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
         }
         var toggle = openToggle()
-        // This runs first on a freshly seeded simulator, where nothing is stored yet.
+        // No earlier test stores this setting on the freshly created simulator.
         XCTAssertEqual(toggle.value as? String, "1", "conversion must be on by default")
         flipSwitch(toggle)
         let after = toggle.value as? String
