@@ -117,7 +117,9 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
 
         let flipped = try await edit(screenshot, action: .flip)
         XCTAssertEqual(flipped, .success)
-        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(screenshot), network: false), red: false)
+        let edit1 = try await PhotoRequests.input(for: asset(screenshot), network: false)
+        XCTAssertEqual(ImageTransformService.preferredType(of: try XCTUnwrap(edit1.fullSizeImageURL)), .png)
+        try assertLeftSideIsRed(edit1, red: false)
         let undone = try await edit(screenshot, action: .undoFlip)
         XCTAssertEqual(undone, .success)
         try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(screenshot), network: false), red: true)

@@ -98,6 +98,9 @@ enum PhotoEditingService {
             let renderedURL: URL
             if output.supportedRenderedContentTypes.contains(type) {
                 renderedURL = try output.renderedContentURL(for: type)
+            } else if type == .png {
+                // JPEG would silently turn a lossless original into a lossy edit.
+                return .skip("PNG를 무손실로 저장할 수 없어 바꾸지 않았어요.")
             } else {
                 type = .jpeg
                 renderedURL = output.renderedContentURL
@@ -120,7 +123,7 @@ enum PhotoEditingService {
         return .ready(pending)
     }
 
-    static let liveConsentReason = "Live Photo는 ‘Live Photo 포함’을 켜야 반전해요. 움직임은 유지되지만 편집본의 HDR 밝기는 줄 수 있어요."
+    static let liveConsentReason = "Live Photo는 ‘Live Photo 포함’을 켜야 반전해요. 움직임은 유지되지만 편집본의 HDR 밝기와 인물 사진의 심도 정보는 사라지거나 줄 수 있어요."
 
     // Frames may arrive in stored (rotated) orientation, where a display-space mirror is a vertical flip.
     static func liveFrame(_ image: CIImage, displayIsPortrait: Bool,

@@ -40,6 +40,8 @@ struct PhotoGrid: UIViewRepresentable {
             let view = UICollectionView(frame: .zero, collectionViewLayout: layout())
             view.backgroundColor = .clear
             view.accessibilityIdentifier = "photo-grid"
+            // Prefetched cells are not in indexPathsForVisibleItems and would show a stale selection.
+            view.isPrefetchingEnabled = false
             cell = UICollectionView.CellRegistration<UICollectionViewCell, PHAsset> { [unowned self] cell, _, asset in
                 let selected = grid.selected.contains(asset.localIdentifier)
                 cell.contentConfiguration = UIHostingConfiguration {

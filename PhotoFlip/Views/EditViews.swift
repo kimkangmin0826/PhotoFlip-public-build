@@ -207,7 +207,7 @@ private struct LiveToggle: View {
         Toggle(isOn: $isOn) {
             VStack(alignment: .leading) {
                 Text("Live Photo 포함")
-                Text("움직임은 유지되지만 편집본의 HDR 밝기는 줄 수 있어요. 원본 복원은 가능해요.")
+                Text("움직임은 유지되지만 편집본의 HDR 밝기와 인물 사진의 심도 정보는 사라지거나 줄 수 있어요. 원본 복원은 가능해요.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
