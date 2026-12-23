@@ -18,3 +18,13 @@ xcuserdata/
 *.[pP][nN][gG]
 !PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 추억*
+.omc/
+*.heif
+*.HEIF
+*.webp
+*.tiff
+*.tif
+*.gif
+*.mov
+*.MOV
+*.mp4

@@ -62,7 +62,7 @@ GitHub Pages나 별도 서버는 필요 없습니다.
 | 게시 작업이 실패하고 Release가 없음 | 같은 `publish_run`으로 다시 실행 |
 | 초안(Draft) Release가 남음 | GitHub의 Releases 화면에서 초안을 삭제하고 다시 실행 |
 | 게시한 버전에 결함 | Releases 화면에서 이전 버전을 "latest"로 지정해 Source를 되돌리고, 수정본은 더 높은 버전으로 게시 |
-| 첫 게시본에 결함 | Releases 화면에서 해당 Release를 초안으로 바꿔 Source를 내림 |
+| 첫 게시본에 결함 | Releases 화면에서 해당 Release를 초안으로 바꿔 Source를 내리고, 수정본을 게시하기 전에 그 초안을 삭제 |
 
 이미 업데이트한 iPhone은 Source를 되돌려도 이전 버전으로 내려가지 않습니다. 위 복구 절차는 아직 해 본 적이 없습니다.
 

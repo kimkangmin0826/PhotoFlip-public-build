@@ -251,7 +251,8 @@ final class PhotoFlipUITests: XCTestCase {
     }
 
     // The seeded photos are PNG: by default the first request converts them, switched off they are skipped.
-    func testConfirmingAResultEndsSelectionMode() {
+    // Named to run after testGrantFullPhotoLibraryAccess: it needs the photo access granted there.
+    func testResultConfirmationEndsSelectionMode() {
         #if targetEnvironment(simulator)
         for consent in [false, true] {
             let app = XCUIApplication()

@@ -76,7 +76,7 @@ jobs:
       - name: Refuse personal photos in the repository
         run: |
           set -euo pipefail
-          images="$(git -c core.quotepath=off ls-files | grep -iE '\.(jpe?g|heic|heif|png)$' | grep -vx 'PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png' || true)"
+          images="$(git -c core.quotepath=off ls-files | grep -iE '\.(jpe?g|heic|heif|png|webp|tiff?|gif|mov|mp4)$' | grep -vx 'PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png' || true)"
           test -z "$images" || { printf '%s\n' "$images"; exit 1; }
 
       - name: Self-check the release and test scripts
@@ -182,7 +182,7 @@ jobs:
               "testDeepP3PNGBecomesTenBitHEICAndIsMirrored",
               "testOnlyRealTransparencyCounts",
               "testOnlyAFullySuccessfulBatchCounts",
-              "testConfirmingAResultEndsSelectionMode",
+              "testResultConfirmationEndsSelectionMode",
               "testAutoConvertSettingSurvivesRelaunch",
               "testCommonPhotoTypesFlipAndRestore",
               "testSelectionStateSurvivesScrolling",
