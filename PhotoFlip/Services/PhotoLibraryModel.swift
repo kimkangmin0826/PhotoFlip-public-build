@@ -27,8 +27,8 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     @Published private(set) var total = 0
     @Published private(set) var download: Double?
     @Published var report: BatchReport?
-    // Goes up when a mirror run leaves nothing to retry, which ends selection mode.
-    @Published private(set) var completedFlips = 0
+    // Goes up when selection mode should end: a result was confirmed, or a mirror run left nothing to retry.
+    @Published private(set) var selectionExits = 0
     @Published private(set) var deleting = false
 
     let images = PHCachingImageManager()
@@ -186,6 +186,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     func toggle(_ id: String) { setSelected([id], to: !selected.contains(id)) }
     func selectAll() { setSelected(orderedIDs, to: true) }
     func clearSelection() { selected = []; selectedOrder = [] }
+    func endSelectionMode() { selectionExits += 1 }
 
     // Indexes are positions in the visible grid, counted across date groups.
     func beginDrag(at index: Int) {
@@ -296,7 +297,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
             download = nil
             endBackgroundTask()
             setSelected(result.entries.lazy.filter { $0.outcome == .success }.map(\.id), to: false)
-            if action == .flip && !cancelled && result.allSucceeded && selected.isEmpty { completedFlips += 1 }
+            if action == .flip && !cancelled && result.allSucceeded && selected.isEmpty { selectionExits += 1 }
             refresh()
             report = result
         }
