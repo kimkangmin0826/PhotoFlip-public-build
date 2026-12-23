@@ -163,6 +163,31 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         XCTAssertEqual(ImageTransformService.preferredType(of: try XCTUnwrap(original.fullSizeImageURL)), .png)
         XCTAssertEqual(PHAsset.fetchAssets(with: nil).count, count)
 
+        // A 16-bit PNG is refused up front, whether or not JPEG was allowed, and stays untouched.
+        let deepData = try deepPNG()
+        let deep = try await create { $0.addResource(with: .photo, data: deepData, options: nil) }
+        for consent in [false, true] {
+            guard case .skipped(let reason) = try await edit(deep, action: .flip, includePNG: consent) else {
+                return XCTFail("a 16-bit PNG must be skipped")
+            }
+            XCTAssertNotEqual(reason, PhotoEditingService.pngConsentReason)
+            XCTAssertTrue(reason.contains("16비트"), reason)
+        }
+        let untouched = try await adjustmentData(deep)
+        XCTAssertNil(untouched)
+
+        let heicBytes = NSMutableData()
+        let heicDestination = try XCTUnwrap(CGImageDestinationCreateWithData(heicBytes as CFMutableData, UTType.heic.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(heicDestination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(heicDestination))
+        let heic = try await create { $0.addResource(with: .photo, data: heicBytes as Data, options: nil) }
+        let heicFlipped = try await edit(heic, action: .flip)
+        XCTAssertEqual(heicFlipped, .success)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(heic), network: false), red: false)
+        let heicRestored = try await edit(heic, action: .restoreOriginal)
+        XCTAssertEqual(heicRestored, .success)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(heic), network: false), red: true)
+
         let pair = try await livePhotoFiles(image)
         let live = try await create {
             $0.addResource(with: .photo, fileURL: pair.photo, options: nil)
@@ -183,6 +208,20 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         #else
         throw XCTSkip("이 테스트는 격리된 시뮬레이터에서만 실행합니다.")
         #endif
+    }
+
+    private func deepPNG() throws -> Data {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(repeating: 0x7f, count: 96 * 64 * 6) as CFData))
+        let image = try XCTUnwrap(CGImage(width: 96, height: 64, bitsPerComponent: 16, bitsPerPixel: 48,
+            bytesPerRow: 576, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Big.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let bytes = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(bytes as CFMutableData, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return bytes as Data
     }
 
     private func create(_ add: @escaping (PHAssetCreationRequest) -> Void) async throws -> String {

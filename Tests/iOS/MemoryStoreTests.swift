@@ -50,6 +50,32 @@ final class MemoryStoreTests: XCTestCase {
         XCTAssertEqual(MemoryStore(directory: directory).index, reloaded.index)
     }
 
+    func testLeftoverCopiesAreRemovedOnlyWithAReadableIndex() async throws {
+        let store = MemoryStore(directory: directory)
+        do {
+            try await store.add(data: [Data("not an image".utf8)], year: 2026, title: nil)
+            XCTFail("add must throw")
+        } catch {}
+        XCTAssertEqual(try stored(), ["index.json"], "the index exists before the first copy")
+        try await store.add(data: [png(.red)], year: 2026, title: nil)
+        let kept = try stored()
+        let leftover = directory.appending(path: "\(UUID().uuidString).png")
+        let foreign = directory.appending(path: "notes.txt")
+        try png(.blue).write(to: leftover)
+        try Data("x".utf8).write(to: foreign)
+
+        XCTAssertEqual(MemoryStore(directory: directory).index, store.index)
+        XCTAssertEqual(try stored(), kept.union(["notes.txt"]))
+
+        try png(.blue).write(to: leftover)
+        try Data("{broken".utf8).write(to: indexFile)
+        XCTAssertTrue(MemoryStore(directory: directory).loadFailed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: leftover.path))
+        try FileManager.default.removeItem(at: indexFile)
+        _ = MemoryStore(directory: directory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: leftover.path))
+    }
+
     func testDamagedIndexIsNeverOverwritten() async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let damaged = Data("{broken".utf8)

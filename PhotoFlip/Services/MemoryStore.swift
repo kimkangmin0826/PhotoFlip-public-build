@@ -34,6 +34,7 @@ final class MemoryStore: ObservableObject {
             // An index from a newer app must not be rewritten by this one.
             guard saved.version == MemoryIndex().version else { throw MemoryError.unreadableIndex }
             index = saved
+            Self.removeOrphans(in: directory, keeping: saved)
         } catch {
             loadFailed = true
         }
@@ -58,7 +59,7 @@ final class MemoryStore: ObservableObject {
             let file = ordered[position]
             let scoped = file.startAccessingSecurityScopedResource()
             defer { if scoped { file.stopAccessingSecurityScopedResource() } }
-            return (try Data(contentsOf: file), file.pathExtension)
+            return (try Self.coordinatedRead(file), file.pathExtension)
         }
     }
 
@@ -128,6 +129,10 @@ final class MemoryStore: ObservableObject {
             importing = running > 0
         }
         let directory = directory
+        // With an index on disk from the start, a kill during the first import can be cleaned up too.
+        if !FileManager.default.fileExists(atPath: Self.indexURL(directory).path) {
+            do { try Self.save(index, in: directory) } catch { throw MemoryError.failed(error.localizedDescription) }
+        }
         let photos = try await Task.detached(priority: .userInitiated) {
             try Self.copy(count: count, into: directory, load: load)
         }.value
@@ -136,6 +141,27 @@ final class MemoryStore: ObservableObject {
         } catch {
             Self.delete(photos, in: directory)
             throw error
+        }
+    }
+
+    // Files providers such as iCloud Drive must be read through coordination, which also downloads the file.
+    private nonisolated static func coordinatedRead(_ file: URL) throws -> Data {
+        var refused: NSError?
+        var result: Result<Data, Error> = .failure(CocoaError(.fileReadUnknown))
+        NSFileCoordinator().coordinate(readingItemAt: file, options: .withoutChanges, error: &refused) { url in
+            result = Result { try Data(contentsOf: url) }
+        }
+        if let refused { throw refused }
+        return try result.get()
+    }
+
+    // A kill between copying and saving the index leaves copies nothing points to. Called only after the
+    // index was read, and only for files this store names (a UUID).
+    private nonisolated static func removeOrphans(in directory: URL, keeping index: MemoryIndex) {
+        let known = Set(index.years.flatMap(\.photos).map(\.file))
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where !known.contains(name) && UUID(uuidString: (name as NSString).deletingPathExtension) != nil {
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
     }
 
@@ -153,7 +179,7 @@ final class MemoryStore: ObservableObject {
                     let detected = CGImageSourceGetType(source).flatMap { UTType($0 as String)?.preferredFilenameExtension }
                     let id = UUID().uuidString
                     let file = "\(id).\(named.isEmpty ? detected ?? "jpg" : named)"
-                    try data.write(to: directory.appending(path: file), options: .atomic)
+                    try data.write(to: directory.appending(path: file))
                     photos.append(MemoryPhoto(id: id, file: file))
                 }
             }

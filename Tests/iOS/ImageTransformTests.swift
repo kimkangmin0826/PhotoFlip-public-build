@@ -78,6 +78,26 @@ final class ImageTransformTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
     }
 
+    func testDeepColourIsReportedWithFormatAndBitDepth() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(repeating: 0x7f, count: 8 * 8 * 6) as CFData))
+        let deep = try XCTUnwrap(CGImage(width: 8, height: 8, bitsPerComponent: 16, bitsPerPixel: 48,
+            bytesPerRow: 48, space: space,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue | CGBitmapInfo.byteOrder16Big.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        for (name, image) in [("deep.png", deep), ("plain.png", try halves())] {
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(
+                directory.appendingPathComponent(name) as CFURL, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+        }
+        let reason = try XCTUnwrap(ImageTransformService.deepColorReason(of: directory.appendingPathComponent("deep.png")))
+        XCTAssertTrue(reason.contains("PNG") && reason.contains("16비트"), reason)
+        XCTAssertNil(ImageTransformService.deepColorReason(of: directory.appendingPathComponent("plain.png")))
+    }
+
     func testPNGAndHEICKeepTheirFormatAndAreMirrored() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

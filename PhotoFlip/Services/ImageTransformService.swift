@@ -53,6 +53,17 @@ final class ImageTransformService {
         }
     }
 
+    // More than 8 bits cannot be saved losslessly: Photos only takes JPEG or HEIC back from these edits.
+    // The message carries what was read, so a screenshot is enough to tell why a photo was refused.
+    static func deepColorReason(of input: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.bitsPerComponent > 8 else { return nil }
+        let type = CGImageSourceGetType(source).flatMap { UTType($0 as String)?.preferredFilenameExtension }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+        let depth = properties?[kCGImagePropertyDepth as String] as? Int ?? image.bitsPerComponent
+        return "색 깊이가 8비트를 넘는 사진(\(type?.uppercased() ?? "알 수 없는 형식"), \(depth)비트)은 화질을 보존할 수 없어 지원하지 않아요."
+    }
+
     func render(input: URL, orientation: Int32, output: URL, quality: Double, mirrorPixels: Bool = true,
                 as outputType: UTType = .jpeg) throws {
         try autoreleasepool {
@@ -92,7 +103,7 @@ final class ImageTransformService {
                 throw PhotoError.unsupported("게인 맵이 없는 HDR 사진은 밝기를 보존할 수 없어 지원하지 않아요.")
             }
             if deep && outputType != .png {
-                throw PhotoError.unsupported("10비트 이상 HDR 사진은 화질을 보존할 수 없어 지원하지 않아요.")
+                throw PhotoError.unsupported(Self.deepColorReason(of: input) ?? "색 깊이가 8비트를 넘는 사진은 지원하지 않아요.")
             }
             let hasAlpha = (properties[kCGImagePropertyHasAlpha as String] as? Bool) == true
             if hasAlpha && outputType == .jpeg {

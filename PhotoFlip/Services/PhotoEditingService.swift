@@ -99,6 +99,9 @@ enum PhotoEditingService {
             let renderedURL: URL
             if output.supportedRenderedContentTypes.contains(type) {
                 renderedURL = try output.renderedContentURL(for: type)
+            } else if type == .png, let reason = ImageTransformService.deepColorReason(of: inputURL) {
+                // Asking for JPEG consent first would only lead to this refusal.
+                return .skip(reason)
             } else if type == .png && !includePNG {
                 // JPEG turns a lossless original into a lossy edit, so it needs consent.
                 return .skip(pngConsentReason)

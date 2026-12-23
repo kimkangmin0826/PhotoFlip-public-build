@@ -62,7 +62,7 @@ jobs:
       - name: Refuse personal photos in the repository
         run: |
           set -euo pipefail
-          images="$(git ls-files | grep -iE '\.(jpe?g|heic|heif|png)$' | grep -vx 'PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png' || true)"
+          images="$(git -c core.quotepath=off ls-files | grep -iE '\.(jpe?g|heic|heif|png)$' | grep -vx 'PhotoFlip/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png' || true)"
           test -z "$images" || { printf '%s\n' "$images"; exit 1; }
 
       - name: Compile app and tests for the simulator
@@ -83,7 +83,7 @@ jobs:
           xcodebuild -project PhotoFlip.xcodeproj -scheme PhotoFlip \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" \
             -derivedDataPath "$RUNNER_TEMP/photoflip-tests" \
-            CODE_SIGNING_ALLOWED=NO build-for-testing
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build-for-testing
 
       - name: Run unit, UI and PhotoKit integration tests
         id: simulator_tests
@@ -155,6 +155,8 @@ jobs:
               "testImportedPhotosSurviveReload",
               "testDamagedIndexIsNeverOverwritten",
               "testFailedImportLeavesNothingBehind",
+              "testLeftoverCopiesAreRemovedOnlyWithAReadableIndex",
+              "testDeepColourIsReportedWithFormatAndBitDepth",
               "testZDeleteAsksAndKeepsPhotosWhenRefused",
               "testZEmptyingTheLibraryClosesTheViewer",
               "testViewerOrderIsOldestFirstAndSurvivesDeletion",
@@ -219,7 +221,7 @@ jobs:
           ditto -c -k --keepParent "$stage/Payload" "$ipa"
           unzip -tq "$ipa"
           # Personal photos must never ship: the only loose images allowed are the app icon.
-          unzip -Z1 "$ipa" | awk 'tolower($0) ~ /\.(jpe?g|heic|png)$/ && $0 !~ /\/AppIcon[^\/]*\.png$/ { print; bad = 1 } END { exit bad }'
+          unzip -Z1 "$ipa" | awk 'tolower($0) ~ /\.(jpe?g|heic|heif|png)$/ && $0 !~ /\/AppIcon[^\/]*\.png$/ { print; bad = 1 } END { exit bad }'
           unzip -Z1 "$ipa" | awk '$0 == "Payload/PhotoFlip.app/PhotoFlip" { found = 1 } END { exit !found }'
           (
             cd "$RUNNER_TEMP/photoflip-artifacts"
