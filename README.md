@@ -4,7 +4,7 @@ PhotoFlip uses PhotoKit to mirror selected photos in the iPhone photo library. T
 
 ## Build and verify
 
-Run **Actions → iOS verification → Run workflow**. The manual workflow uses one standard GitHub-hosted macOS runner and has a 20-minute timeout. It compiles and runs the EXIF orientation, settings UI, and PhotoKit integration tests. The integration test uses a synthetic image in an isolated simulator.
+Run **Actions → iOS verification → Run workflow**. The manual workflow uses one standard GitHub-hosted macOS runner and has a 40-minute timeout. It compiles and runs the EXIF orientation, settings UI, and PhotoKit integration tests. The integration test uses a synthetic image in an isolated simulator.
 
 If packaging is enabled and verification passes, download the **PhotoFlip-iOS** artifact within one day. It contains `PhotoFlip-unsigned.ipa`, `PhotoFlip-unsigned.ipa.sha256`, and `test-results.json`. The production IPA targets arm64 iPhones. Compare the SHA-256 value using `Get-FileHash .\PhotoFlip-unsigned.ipa -Algorithm SHA256` in Windows PowerShell.
 

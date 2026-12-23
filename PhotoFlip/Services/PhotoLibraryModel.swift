@@ -9,6 +9,10 @@ struct PhotoDay: Identifiable {
     var assets: [PHAsset]
 }
 
+enum DeleteResult {
+    case deleted, cancelled, failed(String)
+}
+
 @MainActor
 final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
     @Published private(set) var access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
@@ -23,6 +27,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     @Published private(set) var total = 0
     @Published private(set) var download: Double?
     @Published var report: BatchReport?
+    @Published private(set) var deleting = false
 
     let images = PHCachingImageManager()
     private(set) var albumID: String?
@@ -134,6 +139,35 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
         orderedIDs = ids
         drag = nil
         gridVersion += 1
+    }
+
+    var viewerIDs: [String] { ViewerOrder.chronological(orderedIDs, newestFirst: newestFirst) }
+
+    // The only path that deletes. Photos asks the user again and keeps deleted items recoverable.
+    func delete(_ ids: [String]) async -> DeleteResult {
+        guard !working, !deleting, hasAccess, !ids.isEmpty else { return .cancelled }
+        let fetch = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        var targets: [PHAsset] = []
+        fetch.enumerateObjects { asset, _, _ in
+            if asset.canPerform(.delete) { targets.append(asset) }
+        }
+        guard targets.count == ids.count else {
+            return .failed("삭제 권한이 없거나 이미 없는 사진이 있어 아무것도 삭제하지 않았어요.")
+        }
+        deleting = true
+        defer { deleting = false }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets(targets as NSArray)
+            }
+        } catch let error as PHPhotosError where error.code == .userCancelled {
+            return .cancelled
+        } catch {
+            return .failed("사진 보관함에서 삭제하지 못했어요. 선택은 그대로예요.")
+        }
+        setSelected(ids, to: false)
+        refresh()
+        return .deleted
     }
 
     func setSelected(_ ids: some Sequence<String>, to value: Bool) {

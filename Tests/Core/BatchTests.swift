@@ -158,4 +158,12 @@ final class BatchTests: XCTestCase {
         XCTAssertEqual(hit(50, -20), 0)
         XCTAssertNil(GridHit.index(at: .zero, in: []))
     }
+
+    func testViewerOrderIsOldestFirstAndSurvivesDeletion() {
+        XCTAssertEqual(ViewerOrder.chronological(["new", "old"], newestFirst: true), ["old", "new"])
+        XCTAssertEqual(ViewerOrder.chronological(["old", "new"], newestFirst: false), ["old", "new"])
+        XCTAssertEqual(ViewerOrder.index(afterRemoving: 1, remaining: 3), 1)
+        XCTAssertEqual(ViewerOrder.index(afterRemoving: 3, remaining: 3), 2)
+        XCTAssertNil(ViewerOrder.index(afterRemoving: 0, remaining: 0))
+    }
 }

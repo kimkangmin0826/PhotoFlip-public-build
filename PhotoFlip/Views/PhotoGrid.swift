@@ -9,8 +9,9 @@ struct PhotoGrid: UIViewRepresentable {
     let selected: Set<String>
     let version: Int
     let minimumTile: Double
-    // false: a drag that starts sideways selects, a vertical one scrolls (as in Photos).
-    let dragAnywhere: Bool
+    // false: viewing. A tap opens the photo and one finger scrolls.
+    let selecting: Bool
+    let show: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -21,7 +22,7 @@ struct PhotoGrid: UIViewRepresentable {
     static func dismantleUIView(_ view: UICollectionView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor
-    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
         private var grid: PhotoGrid
         private weak var view: UICollectionView?
         private let pan = UIPanGestureRecognizer()
@@ -69,7 +70,6 @@ struct PhotoGrid: UIViewRepresentable {
             view.delegate = self
             pan.addTarget(self, action: #selector(drag))
             pan.maximumNumberOfTouches = 1
-            pan.delegate = self
             view.addGestureRecognizer(pan)
             view.panGestureRecognizer.require(toFail: pan)
             self.view = view
@@ -94,7 +94,8 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         private func configureScrolling() {
-            view?.panGestureRecognizer.minimumNumberOfTouches = grid.dragAnywhere ? 2 : 1
+            pan.isEnabled = grid.selecting
+            view?.panGestureRecognizer.minimumNumberOfTouches = grid.selecting ? 2 : 1
         }
 
         private func index() {
@@ -143,13 +144,9 @@ struct PhotoGrid: UIViewRepresentable {
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
             collectionView.deselectItem(at: path, animated: false)
-            grid.library.toggle(grid.days[path.section].assets[path.item].localIdentifier)
-        }
-
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            if grid.dragAnywhere { return true }
-            let velocity = pan.velocity(in: view)
-            return abs(velocity.x) > abs(velocity.y)
+            let id = grid.days[path.section].assets[path.item].localIdentifier
+            if grid.selecting { grid.library.toggle(id) }
+            else { grid.show(id) }
         }
 
         private func item(at point: CGPoint) -> Int? {

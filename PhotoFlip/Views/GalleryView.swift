@@ -9,7 +9,17 @@ struct GalleryView: View {
     @ScaledMetric(relativeTo: .body) private var minimumTile = 99.0
     @Environment(\.openURL) private var openURL
     @State private var sheet: Sheet?
-    @State private var dragMode = false
+    // Never persisted: every launch starts in viewing mode.
+    @State private var selecting = false
+    @State private var viewing: ViewerStart?
+    @State private var confirmingDelete = false
+    @State private var deleteFailure: String?
+
+    private struct ViewerStart: Identifiable {
+        let id = UUID()
+        let ids: [String]
+        let index: Int
+    }
 
     private enum Sheet: Identifiable {
         case settings, review([PHAsset], EditAction?)
@@ -39,7 +49,7 @@ struct GalleryView: View {
                         } else {
                             gallery
                         }
-                        selectionBar
+                        if selecting { selectionBar }
                     }
                 } else {
                     accessView
@@ -78,6 +88,21 @@ struct GalleryView: View {
                     sheet = nil
                 }
             }
+        }
+        .fullScreenCover(item: $viewing) { start in
+            PhotoViewer(library: library, ids: start.ids, index: start.index)
+        }
+        .alert(DeleteNotice.title(library.selected.count), isPresented: $confirmingDelete) {
+            Button("삭제", role: .destructive) { deleteSelected() }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text(DeleteNotice.message)
+        }
+        .alert("삭제하지 못했어요", isPresented: Binding(get: { deleteFailure != nil },
+                                                  set: { if !$0 { deleteFailure = nil } })) {
+            Button("확인", role: .cancel) {}
+        } message: {
+            Text(deleteFailure ?? "")
         }
         .sheet(isPresented: $showBatch, onDismiss: { library.report = nil }) {
             BatchView(library: library)
@@ -148,27 +173,34 @@ struct GalleryView: View {
                     .accessibilityLabel("정렬")
             }
             Button {
-                dragMode.toggle()
+                selecting.toggle()
             } label: {
-                Image(systemName: dragMode ? "hand.draw.fill" : "hand.draw")
+                Image(systemName: selecting ? "hand.draw.fill" : "hand.draw")
+                    .foregroundStyle(selecting ? Princess.onAccent : Color.secondary)
+                    .frame(width: 36, height: 36)
+                    .background(selecting ? Princess.accent : Color.clear, in: Circle())
                     .frame(minWidth: 44, minHeight: 44)
             }
-            .accessibilityLabel(dragMode ? "연속 선택 끄기" : "연속 선택 켜기")
-            Menu {
-                Button("이 앨범 전체 선택") { library.selectAll() }
-                    .disabled(library.allVisibleSelected)
-                Button("전체 선택 해제") { library.clearSelection() }
-                    .disabled(library.selected.isEmpty)
-            } label: {
-                Image(systemName: "checklist").frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("전체 선택 관리")
-            }
+            .accessibilityLabel(selecting ? "선택 모드 끄기" : "선택 모드 켜기")
+            if selecting { selectionMenu }
+        }
+    }
+
+    private var selectionMenu: some View {
+        Menu {
+            Button("이 앨범 전체 선택") { library.selectAll() }
+                .disabled(library.allVisibleSelected)
+            Button("전체 선택 해제") { library.clearSelection() }
+                .disabled(library.selected.isEmpty)
+        } label: {
+            Image(systemName: "checklist").frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("전체 선택 관리")
         }
     }
 
     private var gallery: some View {
         VStack(spacing: 0) {
-            if dragMode {
+            if selecting {
                 Text("어느 방향이든 쓸어서 선택하거나 해제해요. 이동은 두 손가락으로 하거나 화면 끝에 손가락을 두세요.")
                     .font(.footnote)
                     .frame(maxWidth: .infinity)
@@ -176,7 +208,7 @@ struct GalleryView: View {
                     .background(Princess.blush)
             }
             PhotoGrid(library: library, days: library.days, selected: library.selected,
-                      version: library.gridVersion, minimumTile: min(minimumTile, 160), dragAnywhere: dragMode)
+                      version: library.gridVersion, minimumTile: min(minimumTile, 160), selecting: selecting, show: showViewer)
         }
     }
 
@@ -190,6 +222,11 @@ struct GalleryView: View {
                 if !library.selected.isEmpty {
                     Button("해제") { library.clearSelection() }.frame(minHeight: 44)
                 }
+                Button("삭제", systemImage: "trash") { confirmingDelete = true }
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .disabled(library.selected.isEmpty || library.working || library.deleting)
+                    .accessibilityIdentifier("delete-selected")
                 Menu {
                     Button(EditAction.undoFlip.title) { review(.undoFlip) }
                     Button(EditAction.restoreOriginal.title, role: .destructive) { review(.restoreOriginal) }
@@ -225,6 +262,18 @@ struct GalleryView: View {
     private var flipButton: some View {
         Button(EditAction.flip.title, systemImage: "arrow.left.and.right") { review(.flip) }
             .buttonStyle(RoseButton())
+    }
+
+    private func showViewer(_ id: String) {
+        let ids = library.viewerIDs
+        if let index = ids.firstIndex(of: id) { viewing = ViewerStart(ids: ids, index: index) }
+    }
+
+    private func deleteSelected() {
+        let ids = library.selectedAssets().map(\.localIdentifier)
+        Task {
+            if case .failed(let reason) = await library.delete(ids) { deleteFailure = reason }
+        }
     }
 
     private func review(_ action: EditAction?) {

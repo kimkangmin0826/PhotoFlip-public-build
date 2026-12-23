@@ -41,7 +41,9 @@ final class PhotoFlipUITests: XCTestCase {
         let grid = app.collectionViews["photo-grid"]
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
         let bar = app.descendants(matching: .any)["selection-bar"].firstMatch
-        XCTAssertTrue(bar.exists)
+        XCTAssertFalse(bar.exists, "the app must start in viewing mode")
+        app.buttons["선택 모드 켜기"].tap()
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
         let window = app.windows.firstMatch.frame
         XCTAssertLessThanOrEqual(grid.frame.maxY, bar.frame.minY + 1)
         XCTAssertLessThanOrEqual(window.maxY - bar.frame.maxY, 40)
@@ -59,7 +61,7 @@ final class PhotoFlipUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["선택 \(count)장"].waitForExistence(timeout: 5), "expected \(count)")
         }
 
-        // A sideways drag selects without turning on any mode; the same drag again deselects.
+        // A sideways drag selects; the same drag again deselects.
         let first = tiles[0]
         let neighbour = tiles.count > 1 && tiles[1].minY == first.minY
         let side = center(first).withOffset(CGVector(dx: first.width * 1.1, dy: 0))
@@ -68,9 +70,7 @@ final class PhotoFlipUITests: XCTestCase {
         center(first).press(forDuration: 0.05, thenDragTo: side)
         expect(0)
 
-        // With drag mode on, one stroke crosses rows and date headers without missing a photo.
-        app.buttons["연속 선택 켜기"].tap()
-        XCTAssertTrue(app.buttons["연속 선택 끄기"].waitForExistence(timeout: 5))
+        // One stroke crosses rows and date headers without missing a photo.
         let shown = photos.allElementsBoundByIndex.map(\.frame)
             .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
         // Stay clear of the auto-scroll zone at the bottom edge.
@@ -92,6 +92,7 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
         let tiles = grid.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '사진,'"))
         XCTAssertTrue(tiles.firstMatch.waitForExistence(timeout: 8))
+        app.buttons["선택 모드 켜기"].tap()
         func expectAll(selected: Bool) {
             let visible = tiles.allElementsBoundByIndex.filter { $0.isHittable }
             XCTAssertFalse(visible.isEmpty)
@@ -121,8 +122,8 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
         let photos = grid.cells.matching(identifier: "photo-cell")
         XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
-        app.buttons["연속 선택 켜기"].tap()
-        XCTAssertTrue(app.buttons["연속 선택 끄기"].waitForExistence(timeout: 5))
+        app.buttons["선택 모드 켜기"].tap()
+        XCTAssertTrue(app.buttons["선택 모드 끄기"].waitForExistence(timeout: 5))
 
         let origin = app.coordinate(withNormalizedOffset: .zero)
         func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { origin.withOffset(CGVector(dx: x, dy: y)) }
@@ -150,5 +151,105 @@ final class PhotoFlipUITests: XCTestCase {
         dragAndHold(from: after[after.count - 1], toY: grid.frame.minY + 8)
         XCTAssertLessThan(selected(), downward - before.count, "holding at the top edge did not scroll and deselect")
         #endif
+    }
+
+    // CI seeds 60 photos, so there is something to scroll and to swipe to.
+    func testViewerOpensSwipesAndKeepsScroll() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        let photos = grid.cells.matching(identifier: "photo-cell")
+        XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
+        grid.swipeUp()
+        sleep(2)
+        let before = photos.allElementsBoundByIndex.map(\.frame)
+        photos.allElementsBoundByIndex.first { $0.isHittable }?.tap()
+
+        let position = app.staticTexts["viewer-position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 8))
+        let opened = place(position)
+        app.swipeRight()
+        expect(position, opened - 1, "swiping right must show the older photo")
+        app.swipeLeft()
+        expect(position, opened, "swiping left must show the newer photo")
+
+        app.tap()
+        XCTAssertTrue(app.buttons["닫기"].waitForNonExistence(timeout: 5))
+        app.tap()
+        XCTAssertTrue(app.buttons["닫기"].waitForExistence(timeout: 5))
+
+        app.swipeDown()
+        XCTAssertTrue(position.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(photos.allElementsBoundByIndex.map(\.frame), before, "the grid lost its scroll position")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '선택 '")).firstMatch.exists)
+        #endif
+    }
+
+    // Named to run last: it removes seeded photos.
+    func testZDeleteAsksAndKeepsPhotosWhenRefused() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        let photos = grid.cells.matching(identifier: "photo-cell")
+        XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        func answerSystem(_ prefix: String) {
+            let predicate = NSPredicate(format: "label BEGINSWITH %@", prefix)
+            let system = springboard.buttons.matching(predicate).firstMatch
+            if system.waitForExistence(timeout: 8) { system.tap() }
+            else { app.buttons.matching(predicate).firstMatch.tap() }
+        }
+        func confirm() {
+            let button = app.alerts.buttons["삭제"]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            button.tap()
+        }
+
+        // Viewer: refusing keeps the photo, allowing removes exactly one.
+        photos.element(boundBy: 0).tap()
+        let position = app.staticTexts["viewer-position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 8))
+        let total = Int(position.label.split(separator: " ").last ?? "") ?? 0
+        app.buttons["viewer-delete"].tap()
+        app.alerts.buttons["취소"].tap()
+        app.buttons["viewer-delete"].tap()
+        confirm()
+        answerSystem("Don")
+        XCTAssertTrue(position.label.hasSuffix("/ \(total)"))
+        app.buttons["viewer-delete"].tap()
+        confirm()
+        answerSystem("Delete")
+        let fewer = NSPredicate(format: "label ENDSWITH %@", "/ \(total - 1)")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: fewer, object: position)], timeout: 10), .completed)
+        app.buttons["닫기"].tap()
+
+        // Grid: refusing keeps the selection, allowing empties it.
+        app.buttons["선택 모드 켜기"].tap()
+        photos.element(boundBy: 0).tap()
+        photos.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts["선택 2장"].waitForExistence(timeout: 5))
+        app.buttons["delete-selected"].tap()
+        confirm()
+        answerSystem("Don")
+        XCTAssertTrue(app.staticTexts["선택 2장"].waitForExistence(timeout: 5))
+        app.buttons["delete-selected"].tap()
+        confirm()
+        answerSystem("Delete")
+        XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 10))
+        #endif
+    }
+
+    private func place(_ position: XCUIElement) -> Int {
+        Int(position.label.split(separator: " ").first ?? "") ?? -1
+    }
+
+    private func expect(_ position: XCUIElement, _ value: Int, _ message: String) {
+        let predicate = NSPredicate(format: "label BEGINSWITH %@", "\(value) /")
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: position)], timeout: 8)
+        XCTAssertEqual(result, .completed, message)
     }
 }

@@ -100,6 +100,23 @@ struct DragSelection {
     }
 }
 
+enum ViewerOrder {
+    // The grid may be newest first; the viewer is always oldest first.
+    static func chronological(_ ids: [String], newestFirst: Bool) -> [String] {
+        newestFirst ? ids.reversed() : ids
+    }
+
+    // After a deletion the next newer photo takes its place, or the previous one at the end.
+    static func index(afterRemoving removed: Int, remaining: Int) -> Int? {
+        remaining > 0 ? min(removed, remaining - 1) : nil
+    }
+}
+
+enum DeleteNotice {
+    static func title(_ count: Int) -> String { "사진 \(count)장을 삭제할까요?" }
+    static let message = "‘최근 삭제된 항목’으로 옮겨져요. iCloud 사진을 사용하면 동기화된 다른 기기에서도 삭제돼요."
+}
+
 enum GridHit {
     // Maps any point (tile, gap, date header, margin) to the item reached in reading order.
     static func index(at point: CGPoint, in frames: [(index: Int, frame: CGRect)]) -> Int? {
