@@ -254,7 +254,11 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
         grid.swipeUp()
         sleep(2)
-        let before = photos.allElementsBoundByIndex.map(\.frame)
+        // Where cells are on screen, to the point. The order of the element tree is not what is checked.
+        func positions() -> [String] {
+            photos.allElementsBoundByIndex.map { "\(Int($0.frame.minY.rounded())),\(Int($0.frame.minX.rounded()))" }.sorted()
+        }
+        let before = positions()
         photos.allElementsBoundByIndex.first { $0.isHittable }?.tap()
 
         let position = app.staticTexts["viewer-position"]
@@ -272,7 +276,13 @@ final class PhotoFlipUITests: XCTestCase {
 
         app.swipeDown()
         XCTAssertTrue(position.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(photos.allElementsBoundByIndex.map(\.frame), before, "the grid lost its scroll position")
+        // The closing transition can still be moving a cell right after the viewer is gone.
+        var after = positions()
+        for _ in 0..<5 where after != before {
+            sleep(1)
+            after = positions()
+        }
+        XCTAssertEqual(after, before, "the grid lost its scroll position")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '선택 '")).firstMatch.exists)
         #endif
     }
