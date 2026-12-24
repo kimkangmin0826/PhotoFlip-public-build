@@ -2,7 +2,9 @@
 
 2026-12-24에 정상 작동 중인 iPhone에서 확인한 구성(iLoader + SideStore + WireGuard)을 그대로 따릅니다. 처음 한 번만 PC가 필요합니다.
 새 iPhone마다 따로 만드는 것은 **Apple ID 로그인, 페어링 파일, WireGuard 설정**입니다. 다른 기기의 파일을 복사하지 마세요.
-**뽀또포토 Source는 아직 공개 전입니다.** 6단계의 주소는 공개 후에 열립니다.
+현재 배포판: **뽀또포토 1.2.0 (7)** · [GitHub Release](https://github.com/kimkangmin0826/PhotoFlip-public-build/releases/tag/v1.2.0) · 2026-12-24 게시
+
+**확인하지 않은 것:** iOS 26에서의 설치(확인한 구성은 iOS 18.7.7뿐), Source를 통한 실기기 설치, IPA로 설치한 앱을 Source 설치로 바꿀 때의 데이터 유지.
 
 ## 준비물
 
@@ -71,15 +73,33 @@ LocalDevVPN은 App Store에서 삭제돼 쓰지 않습니다. WireGuard 방식�
 | Bundle Identifier / iOS Version / App Version / Checksum (SHA-256) Check | ON |
 | App File Size Check, Permission Checks | OFF |
 
-## 6. 뽀또포토 설치
+## 6. 뽀또포토 설치 (Source)
 
-iPhone Safari에서 아래 주소를 열면 SideStore에 Source가 추가됩니다. SideStore를 먼저 설치해야 합니다.
+WireGuard 터널을 켠 뒤 iPhone Safari에서 아래 주소를 열면 SideStore에 Source가 추가됩니다. SideStore를 먼저 설치해야 합니다.
 
 ```
 sidestore://source?url=https://github.com/kimkangmin0826/PhotoFlip-public-build/releases/latest/download/apps.json
 ```
 
-추가된 Source에서 뽀또포토를 설치합니다.
+주소가 열리지 않으면 SideStore의 Sources에서 아래 주소를 직접 추가합니다.
+
+```
+https://github.com/kimkangmin0826/PhotoFlip-public-build/releases/latest/download/apps.json
+```
+
+추가된 Source에서 뽀또포토의 **Install**을 누릅니다. 처음 실행하면 **전체 사진 접근**을 허용합니다.
+
+### 대체 방법: IPA 파일로 직접 설치
+
+Source 설치가 안 될 때 씁니다.
+
+1. iPhone Safari에서 [PhotoFlip-1.2.0.ipa](https://github.com/kimkangmin0826/PhotoFlip-public-build/releases/download/v1.2.0/PhotoFlip-1.2.0.ipa)를 내려받습니다. 파일 앱에 저장됩니다.
+2. WireGuard 터널을 켭니다.
+3. SideStore → **My Apps → +** 에서 그 파일을 고릅니다.
+
+`PhotoFlip-1.2.0.ipa` SHA-256: `ee77e35ab67dc134cbf12db9110f58c563b9fe769e2d29e6e4c03a67996c7cf7`
+
+IPA로 설치한 앱은 Source와 연결되지 않아 Update 버튼이 나오지 않습니다. 나중에 Source 화면에서 **Install**을 누르면 같은 Apple ID일 때 기존 앱 위에 설치될 것으로 코드상 판단하지만, **실기기에서 확인한 적이 없습니다.** 앱을 삭제하지 말고, 중요한 추억 사진이 있으면 시험용 사진으로 먼저 확인하세요.
 
 ## 업데이트
 
