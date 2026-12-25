@@ -7,6 +7,7 @@ struct MemoriesView: View {
     @ScaledMetric(relativeTo: .headline) private var cardHeight = 240.0
     @State private var opened: Opened?
     @State private var adding = false
+    @State private var probing = false
 
     private struct Opened: Identifiable {
         let id: Int
@@ -44,6 +45,8 @@ struct MemoriesView: View {
                     .disabled(store.loadFailed || store.importing)
                     .opacity(store.loadFailed || store.importing ? 0.55 : 1)
                     .accessibilityIdentifier("memory-add")
+                Button("공유 폴더 시험 (시험판)") { probing = true }
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
             .padding(16)
             .frame(maxWidth: 600)
@@ -52,6 +55,7 @@ struct MemoriesView: View {
         .background(Princess.paper.ignoresSafeArea())
         .sheet(isPresented: $adding) { MemoryAddView(store: store) }
         .fullScreenCover(item: $opened) { SlideshowView(store: store, year: $0.id) }
+        .sheet(isPresented: $probing) { ShareProbeView() }
     }
 
     private func card(_ memory: MemoryYear) -> some View {
@@ -228,5 +232,118 @@ private struct MemoryAddView: View {
                 }
             }
         }
+    }
+}
+
+// Temporary test screen: can two Apple IDs use one iCloud Drive shared folder?
+// Only touches files named probe-*.txt in the chosen folder, never the memories.
+private struct ShareProbeView: View {
+    private static let key = "shareProbeBookmark"
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var picking = false
+    @State private var files: [String] = []
+    @State private var status = "폴더를 선택해 주세요."
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button("1. 공유 폴더 선택") { picking = true }
+                    Button("2. 시험 파일 쓰기") { write() }
+                    Button("3. 새로고침 (읽기)") { refresh() }
+                } footer: {
+                    Text(status)
+                }
+                Section("폴더의 시험 파일 (밀어서 삭제)") {
+                    ForEach(files, id: \.self) { Text($0) }
+                        .onDelete { offsets in offsets.map { files[$0] }.forEach(delete) }
+                }
+            }
+            .navigationTitle("공유 폴더 시험")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("닫기") { dismiss() } } }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+                do {
+                    let folder = try result.get()
+                    let scoped = folder.startAccessingSecurityScopedResource()
+                    defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                    UserDefaults.standard.set(try folder.bookmarkData(), forKey: Self.key)
+                    refresh()
+                } catch {
+                    status = "폴더 선택 실패: \(error.localizedDescription)"
+                }
+            }
+            .onAppear { refresh() }
+            .onChange(of: phase) { _, new in if new == .active { refresh() } }
+        }
+    }
+
+    private func withFolder(_ work: (URL) throws -> Void) {
+        guard let saved = UserDefaults.standard.data(forKey: Self.key) else { return }
+        do {
+            var stale = false
+            let folder = try URL(resolvingBookmarkData: saved, bookmarkDataIsStale: &stale)
+            let scoped = folder.startAccessingSecurityScopedResource()
+            defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+            if stale { UserDefaults.standard.set(try folder.bookmarkData(), forKey: Self.key) }
+            try work(folder)
+        } catch {
+            status = "실패: \(error.localizedDescription)"
+        }
+    }
+
+    private func write() {
+        withFolder { folder in
+            let id = String((UIDevice.current.identifierForVendor?.uuidString ?? "????").prefix(4))
+            let time = Date().formatted(date: .omitted, time: .standard)
+            let file = folder.appending(path: "probe-\(id)-\(Int(Date().timeIntervalSince1970)).txt")
+            var refused: NSError?
+            var failed: Error?
+            NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: &refused) { real in
+                do { try Data("기기 \(id) \(time)".utf8).write(to: real) } catch { failed = error }
+            }
+            if let error = refused ?? failed { throw error }
+        }
+        refresh()
+    }
+
+    private func refresh() {
+        withFolder { folder in
+            var rows: [String] = []
+            var waiting = 0
+            for var name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() {
+                // A file not yet downloaded can appear as ".name.icloud".
+                if name.hasPrefix("."), name.hasSuffix(".icloud") { name = String(name.dropFirst().dropLast(7)) }
+                guard name.hasPrefix("probe-") else { continue }
+                let file = folder.appending(path: name)
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+                    waiting += 1
+                    rows.append(name)
+                    continue
+                }
+                var refused: NSError?
+                var text = "(읽기 실패)"
+                NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &refused) { real in
+                    if let data = try? Data(contentsOf: real) { text = String(decoding: data, as: UTF8.self) }
+                }
+                rows.append("\(name)\n\(text)")
+            }
+            files = rows
+            status = "\(folder.lastPathComponent): 파일 \(rows.count)개, 내려받는 중 \(waiting)개"
+        }
+    }
+
+    private func delete(_ row: String) {
+        withFolder { folder in
+            let file = folder.appending(path: String(row.prefix { $0 != "\n" }))
+            var refused: NSError?
+            var failed: Error?
+            NSFileCoordinator().coordinate(writingItemAt: file, options: .forDeleting, error: &refused) { real in
+                do { try FileManager.default.removeItem(at: real) } catch { failed = error }
+            }
+            if let error = refused ?? failed { throw error }
+        }
+        refresh()
     }
 }
