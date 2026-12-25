@@ -303,8 +303,8 @@ private struct ShareProbeView: View {
                 do { try Data("기기 \(id) \(time)".utf8).write(to: real) } catch { failed = error }
             }
             if let error = refused ?? failed { throw error }
+            refresh()
         }
-        refresh()
     }
 
     private func refresh() {
@@ -343,7 +343,7 @@ private struct ShareProbeView: View {
                 do { try FileManager.default.removeItem(at: real) } catch { failed = error }
             }
             if let error = refused ?? failed { throw error }
+            refresh()
         }
-        refresh()
     }
 }
