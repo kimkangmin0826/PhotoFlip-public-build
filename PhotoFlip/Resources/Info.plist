@@ -3,7 +3,10 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>ko</string>
-    <key>CFBundleDisplayName</key><string>뽀또포토</string>
+    <key>CFBundleDisplayName</key><string>PhotoFlip</string>
+    <key>CFBundleLocalizations</key>
+    <array><string>ko</string><string>en</string></array>
+    <key>LSHasLocalizedDisplayName</key><true/>
     <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
