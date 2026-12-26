@@ -251,7 +251,7 @@ final class PhotoFlipUITests: XCTestCase {
         }
         dragAndHold(from: before[start], to: low)
         let downward = selected()
-        XCTAssertGreaterThan(downward, before.count - start, "holding at the bottom edge did not scroll and select")
+        XCTAssertGreaterThan(downward, before.count - start, "holding at the bottom edge did not scroll and select: \(downward) selected from tile \(start) of \(before.count)")
 
         // Starting on a selected tile, holding at the top edge scrolls back and deselects.
         let high = CGPoint(x: grid.frame.minX + 30, y: grid.frame.minY + 8)
@@ -314,14 +314,19 @@ final class PhotoFlipUITests: XCTestCase {
         app.launch()
         let grid = app.collectionViews["photo-grid"]
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
-        let tiles = grid.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '사진,'"))
+        // One per photo. Matching by label would count a tile's container and its content as two photos.
+        let tiles = grid.cells.matching(identifier: "photo-cell")
         XCTAssertTrue(tiles.element(boundBy: 2).waitForExistence(timeout: 8))
         let sort = app.buttons["정렬"], rotate = app.buttons["90도 회전"], drag = app.buttons["선택 모드 켜기"]
         XCTAssertLessThanOrEqual(sort.frame.maxX, rotate.frame.minX + 1)
         XCTAssertLessThanOrEqual(rotate.frame.maxX, drag.frame.minX + 1)
         drag.tap()
         XCTAssertFalse(rotate.isEnabled)
-        func value(_ index: Int) -> String { tiles.element(boundBy: index).value as? String ?? "" }
+        func value(_ index: Int) -> String {
+            let cell = tiles.element(boundBy: index)
+            return ([cell] + cell.descendants(matching: .any).allElementsBoundByIndex)
+                .compactMap { $0.value as? String }.joined(separator: " ")
+        }
 
         tiles.element(boundBy: 0).tap()
         rotate.tap()
