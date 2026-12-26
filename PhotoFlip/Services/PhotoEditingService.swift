@@ -65,12 +65,17 @@ enum PhotoEditingService {
             return .skip("RAW·ProRAW 및 기타 형식 원본은 화질 손실 없이 저장할 수 없어 지원하지 않아요.")
         }
 
+        // A turned mirrored photo is a version 1 edit, refused so that the current picture comes back.
+        // Photos then leaves its data out, so it is remembered here. Only photos the turn has written match.
+        var legacy: PHAdjustmentData?
         let input = try await PhotoRequests.input(for: asset, network: true, canHandle: {
+            if adjustment($0) != nil && RotationAdjustment.read(identifier: $0.formatIdentifier, version: $0.formatVersion,
+                                                              data: $0.data) != nil { legacy = $0 }
             // A mirrored edit must stay readable for .flip so the duplicate is skipped, not re-mirrored.
-            canResume($0, action: action) || (action == .flip && adjustment($0)?.mirrored == true)
+            return canResume($0, action: action) || (action == .flip && adjustment($0)?.mirrored == true)
         }, progress: progress)
         try Task.checkCancellation()
-        let data = input.adjustmentData
+        let data = input.adjustmentData ?? legacy
         let prior = adjustment(data)
         if data?.formatIdentifier == FlipAdjustment.identifier && prior == nil {
             return .skip("현재 버전에서 해석할 수 없는 뽀또포토 편집입니다.")

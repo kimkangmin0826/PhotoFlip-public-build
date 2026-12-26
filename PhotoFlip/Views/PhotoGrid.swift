@@ -11,6 +11,8 @@ struct PhotoGrid: UIViewRepresentable {
     let minimumTile: Double
     // false: viewing. A tap opens the photo and one finger scrolls.
     let selecting: Bool
+    // Unsaved quarter turns by photo, previewed on its tile whether it is selected or not.
+    let turns: [String: Int]
     let show: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -22,11 +24,13 @@ struct PhotoGrid: UIViewRepresentable {
     static func dismantleUIView(_ view: UICollectionView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor
-    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
+    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate {
         private var grid: PhotoGrid
         private weak var view: UICollectionView?
         private let pan = UIPanGestureRecognizer()
         private var link: CADisplayLink?
+        // The item the drag last reached; the selection is recomputed only when it changes.
+        private var reached: Int?
         private var offsets: [Int] = []
         private var cell: UICollectionView.CellRegistration<UICollectionViewCell, PHAsset>!
         private var header: UICollectionView.SupplementaryRegistration<UICollectionViewCell>!
@@ -46,7 +50,8 @@ struct PhotoGrid: UIViewRepresentable {
             cell = UICollectionView.CellRegistration<UICollectionViewCell, PHAsset> { [unowned self] cell, _, asset in
                 let selected = grid.selected.contains(asset.localIdentifier)
                 cell.contentConfiguration = UIHostingConfiguration {
-                    PhotoTile(asset: asset, selected: selected, library: grid.library).id(asset.localIdentifier)
+                    PhotoTile(asset: asset, selected: selected, turns: grid.turns[asset.localIdentifier] ?? 0, library: grid.library)
+                        .id(asset.localIdentifier)
                 }
                 .margins(.all, 0)
                 cell.accessibilityIdentifier = "photo-cell"
@@ -70,6 +75,7 @@ struct PhotoGrid: UIViewRepresentable {
             view.delegate = self
             pan.addTarget(self, action: #selector(drag))
             pan.maximumNumberOfTouches = 1
+            pan.delegate = self
             view.addGestureRecognizer(pan)
             view.panGestureRecognizer.require(toFail: pan)
             self.view = view
@@ -88,14 +94,20 @@ struct PhotoGrid: UIViewRepresentable {
                 stop()
                 index()
                 view.reloadData()
-            } else if old.selected != next.selected {
+            } else if old.selected != next.selected || old.turns != next.turns {
                 view.reconfigureItems(at: view.indexPathsForVisibleItems)
             }
         }
 
         private func configureScrolling() {
             pan.isEnabled = grid.selecting
-            view?.panGestureRecognizer.minimumNumberOfTouches = grid.selecting ? 2 : 1
+        }
+
+        // As in Photos: a stroke that starts sideways selects, any other one scrolls with its momentum.
+        // Once it has started it may go in every direction.
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            let speed = pan.velocity(in: view)
+            return abs(speed.x) > abs(speed.y)
         }
 
         private func index() {
@@ -176,7 +188,8 @@ struct PhotoGrid: UIViewRepresentable {
         }
 
         private func extend() {
-            guard let view, let index = item(at: pan.location(in: view)) else { return }
+            guard let view, let index = item(at: pan.location(in: view)), index != reached else { return }
+            reached = index
             grid.library.updateDrag(to: index)
         }
 
@@ -201,6 +214,7 @@ struct PhotoGrid: UIViewRepresentable {
         func stop() {
             link?.invalidate()
             link = nil
+            reached = nil
             grid.library.endDrag()
         }
     }

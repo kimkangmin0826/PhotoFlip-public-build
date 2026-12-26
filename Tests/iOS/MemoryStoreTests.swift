@@ -50,6 +50,20 @@ final class MemoryStoreTests: XCTestCase {
         XCTAssertEqual(MemoryStore(directory: directory).index, reloaded.index)
     }
 
+    func testAPhotoThatCannotBeKeptStaysInTheList() async throws {
+        let store = MemoryStore(directory: directory)
+        try await store.add(data: [png(.red)], year: 2026, title: nil)
+        let photo = try XCTUnwrap(store.index.year(2026)?.photos.first)
+        try store.link()
+        // A file where the folder for removed photos belongs.
+        try Data().write(to: directory.appending(path: "Removed"))
+        let gone = RemoteState(status: "ok", photos: [RemotePhoto(id: photo.id, year: 2026, position: 1, registered: 0,
+                                                                  uploaded: true, deleted: true, stored: false)])
+        XCTAssertThrowsError(try store.merge(gone, fetched: []))
+        XCTAssertEqual(store.index.year(2026)?.photos, [photo])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.url(for: photo).path))
+    }
+
     func testLeftoverCopiesAreRemovedOnlyWithAReadableIndex() async throws {
         let store = MemoryStore(directory: directory)
         do {

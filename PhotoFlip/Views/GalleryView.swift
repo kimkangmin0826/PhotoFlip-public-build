@@ -9,6 +9,7 @@ struct GalleryView: View {
     @AppStorage("convertLosslessFormats") private var convertFormats = true
     @ScaledMetric(relativeTo: .body) private var minimumTile = 99.0
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var sheet: Sheet?
     @StateObject private var memories = MemoryStore.forLaunch()
     // Only the content under the shared header changes; the app starts on the gallery.
@@ -94,8 +95,11 @@ struct GalleryView: View {
                 }
             }
         }
+        .task { memories.sharing.sync() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { memories.sharing.sync() } }
         .onChange(of: library.selectionExits) {
-            selecting = false
+            // Turns still waiting keep the mode, so that reading a result never drops them.
+            selecting = !library.turns.isEmpty
             library.clearSelection()
         }
         .task {
@@ -219,9 +223,19 @@ struct GalleryView: View {
                     .accessibilityLabel("정렬")
             }
             Button {
+                if selecting { library.rotateSelected() } else { selecting = true }
+            } label: {
+                Image(systemName: "rotate.right").frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("90도 회전")
+            }
+            .disabled(library.working || (selecting && library.selected.isEmpty))
+            Button {
                 selecting.toggle()
                 // Leaving the mode drops the selection, so the next time starts from nothing.
-                if !selecting { library.clearSelection() }
+                if !selecting {
+                    library.clearSelection()
+                    library.clearTurns()
+                }
             } label: {
                 Image(systemName: selecting ? "hand.draw.fill" : "hand.draw")
                     .foregroundStyle(selecting ? Princess.onAccent : Color.secondary)
@@ -249,14 +263,15 @@ struct GalleryView: View {
     private var gallery: some View {
         VStack(spacing: 0) {
             if selecting {
-                Text("어느 방향이든 쓸어서 선택하거나 해제해요. 이동은 두 손가락으로 하거나 화면 끝에 손가락을 두세요.")
+                Text("옆으로 쓸기 시작하면 어느 방향으로든 이어서 선택하거나 해제해요. 위아래로 쓸면 스크롤돼요.")
                     .font(.footnote)
                     .frame(maxWidth: .infinity)
                     .padding(8)
                     .background(Princess.blush)
             }
             PhotoGrid(library: library, days: library.days, selected: library.selected,
-                      version: library.gridVersion, minimumTile: min(minimumTile, 160), selecting: selecting, show: showViewer)
+                      version: library.gridVersion, minimumTile: min(minimumTile, 160), selecting: selecting,
+                      turns: library.turns, show: showViewer)
         }
     }
 
@@ -284,6 +299,15 @@ struct GalleryView: View {
                 }
                 .disabled(library.selected.isEmpty || library.working)
             }
+            if !library.turns.isEmpty {
+                HStack {
+                    Button("회전 취소") { library.clearTurns() }.frame(minHeight: 44)
+                    Spacer()
+                    Button("회전 저장 \(library.turns.count)장", systemImage: "rotate.right") { saveTurns() }
+                        .buttonStyle(RoseButton())
+                }
+                .disabled(library.working)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { previewButton; flipButton }
                 VStack(spacing: 4) { previewButton; flipButton }
@@ -299,6 +323,12 @@ struct GalleryView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("selection-bar")
+    }
+
+    private func saveTurns() {
+        library.run(action: .rotate, ids: Array(library.turns.keys), quality: quality,
+                    includeLive: includeLive, includePNG: convertFormats)
+        showBatch = library.working
     }
 
     private var previewButton: some View {
@@ -333,6 +363,7 @@ struct GalleryView: View {
 struct PhotoTile: View {
     let asset: PHAsset
     let selected: Bool
+    var turns = 0
     @ObservedObject var library: PhotoLibraryModel
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
@@ -346,7 +377,9 @@ struct PhotoTile: View {
                 Princess.blush
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height).clipped()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .rotationEffect(.degrees(Double(turns) * 90))
+                        .clipped()
                 } else {
                     Image(systemName: "photo").foregroundStyle(Princess.rose)
                 }
@@ -392,7 +425,8 @@ struct PhotoTile: View {
             }
         }
         .accessibilityLabel(asset.creationDate.map { "사진, \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "사진")
-        .accessibilityValue(mirrored ? "좌우반전됨" : "")
+        .accessibilityValue([mirrored ? "좌우반전됨" : "", turns == 0 ? "" : "\(turns * 90)도 회전 미리보기"]
+            .filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

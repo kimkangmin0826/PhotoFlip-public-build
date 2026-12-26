@@ -19,6 +19,8 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     @Published private(set) var days: [PhotoDay] = []
     @Published private(set) var albums: [PHAssetCollection] = []
     @Published private(set) var selected: Set<String> = []
+    // Previewed only; the library changes when they are saved.
+    @Published private(set) var turns: [String: Int] = [:]
     @Published private(set) var revision = 0
     @Published private(set) var gridVersion = 0
     @Published private(set) var working = false
@@ -83,6 +85,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
             albums = []
             selected = []
             selectedOrder = []
+            turns = [:]
             days = []
             orderedIDs = []
             drag = nil
@@ -101,6 +104,12 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
                 fetch.enumerateObjects { asset, _, _ in retained.insert(asset.localIdentifier) }
                 selected = retained
                 selectedOrder.removeAll { !retained.contains($0) }
+            }
+            if !turns.isEmpty {
+                let fetch = PHAsset.fetchAssets(withLocalIdentifiers: Array(turns.keys), options: nil)
+                var found = Set<String>()
+                fetch.enumerateObjects { asset, _, _ in found.insert(asset.localIdentifier) }
+                turns = turns.filter { found.contains($0.key) }
             }
             loadGrid()
         }
@@ -182,6 +191,9 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
         }
         if updated != selected { selected = updated }
     }
+
+    func rotateSelected() { turns = PendingTurns.turned(turns, ids: selected) }
+    func clearTurns() { turns = [:] }
 
     func toggle(_ id: String) { setSelected([id], to: !selected.contains(id)) }
     func selectAll() { setSelected(orderedIDs, to: true) }
@@ -267,6 +279,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
             }
         }
 
+        let pending = turns
         let task = Task.detached(priority: .userInitiated) { [weak self] in
             let renderer = ImageTransformService()
             return await BatchProcessor.run(
@@ -275,6 +288,14 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
                     let token = UUID()
                     await self?.beginInput(token)
                     defer { Task { @MainActor [weak self] in self?.endInput(token) } }
+                    if action == .rotate {
+                        return try await PhotoRotationService.prepare(
+                            id: id, turns: pending[id] ?? 0, quality: quality, renderer: renderer,
+                            includeLive: includeLive, includePNG: includePNG
+                        ) { [weak self] fraction in
+                            Task { @MainActor in self?.updateDownload(fraction, token: token) }
+                        }
+                    }
                     return try await PhotoEditingService.prepare(
                         id: id, action: action, quality: quality, renderer: renderer, includeLive: includeLive, includePNG: includePNG
                     ) { [weak self] fraction in
@@ -297,7 +318,12 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
             download = nil
             endBackgroundTask()
             setSelected(result.entries.lazy.filter { $0.outcome == .success }.map(\.id), to: false)
-            if action == .flip && !cancelled && result.allSucceeded && selected.isEmpty { selectionExits += 1 }
+            if action == .rotate || action == .restoreOriginal {
+                for entry in result.entries where entry.outcome == .success { turns[entry.id] = nil }
+            }
+            if (action == .flip || action == .rotate) && !cancelled && result.allSucceeded && selected.isEmpty {
+                selectionExits += 1
+            }
             refresh()
             report = result
         }

@@ -194,6 +194,11 @@ jobs:
               "testDragSelectsAndShrinksWhenReversed",
               "testGridHitInGapsHeadersAndMargins",
               "testMirroredOrientationMatchesMirroringThePixels",
+              "testTurnedOrientationMatchesTurningThePixels",
+              "testATurnedMirroredPhotoStaysAMirrorEditThatIsNeverResumed",
+              "testAPhotoThatCannotBeKeptStaysInTheList",
+              "testTurningSomePhotosLeavesTheOthersAlone",
+              "testRotateButtonSitsBeforeDragSelectAndPreviews",
           ]
           for test in required:
               if not any(str(node.get("name", "")).startswith(test) and node.get("result") == "Passed" for node in results):

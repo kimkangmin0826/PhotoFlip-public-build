@@ -255,4 +255,27 @@ final class ImageTransformTests: XCTestCase {
         }
         return pixel[0]
     }
+
+    func testTurnedOrientationMatchesTurningThePixels() throws {
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16,
+                                             space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        canvas.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        canvas.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        let base = CIImage(cgImage: try XCTUnwrap(canvas.makeImage()))
+        let context = CIContext()
+        func bytes(_ image: CIImage) -> Data? {
+            context.createCGImage(image, from: image.extent)?.dataProvider?.data as Data?
+        }
+        for raw in UInt32(1)...8 {
+            let orientation = try XCTUnwrap(CGImagePropertyOrientation(rawValue: raw))
+            for turns in 0...3 {
+                let turn: CGImagePropertyOrientation = [.up, .right, .down, .left][turns]
+                let turned = base.oriented(orientation).oriented(turn)
+                let tagged = base.oriented(PhotoRotationService.rotatedOrientation(orientation, turns: turns))
+                XCTAssertEqual(turned.extent.size, tagged.extent.size, "\(raw) \(turns)")
+                XCTAssertEqual(bytes(turned), bytes(tagged), "\(raw) \(turns)")
+            }
+        }
+    }
 }

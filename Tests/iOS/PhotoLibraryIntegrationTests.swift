@@ -193,8 +193,32 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         let heicFlipped = try await edit(heic, action: .flip)
         XCTAssertEqual(heicFlipped, .success)
         try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(heic), network: false), red: false)
+        // A turn keeps the mirror, and the mirror's undo still works on the turned picture.
+        let width = try asset(heic).pixelWidth, height = try asset(heic).pixelHeight
+        let quarter = try await edit(heic, action: .rotate, turns: 1)
+        XCTAssertEqual(quarter, .success)
+        let quarterInput = try await PhotoRequests.input(for: asset(heic), network: false)
+        try assertDimensions(quarterInput, width: height, height: width)
+        try assertLeftSideIsRed(quarterInput, red: false)  // red was on the right: clockwise takes it to the bottom
+        let half = try await edit(heic, action: .rotate, turns: 1)
+        XCTAssertEqual(half, .success)
+        let halfInput = try await PhotoRequests.input(for: asset(heic), network: false)
+        try assertDimensions(halfInput, width: width, height: height)
+        try assertLeftSideIsRed(halfInput, red: true)
+        let again = try await edit(heic, action: .flip)
+        if case .skipped = again {} else { XCTFail("회전한 반전 사진을 다시 반전했습니다.") }
+        let unmirrored = try await edit(heic, action: .undoFlip)
+        XCTAssertEqual(unmirrored, .success)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(heic), network: false), red: false)
         let heicRestored = try await edit(heic, action: .restoreOriginal)
         XCTAssertEqual(heicRestored, .success)
+        let turnedFirst = try await edit(heic, action: .rotate, turns: 2)
+        XCTAssertEqual(turnedFirst, .success)
+        let thenMirrored = try await edit(heic, action: .flip)
+        XCTAssertEqual(thenMirrored, .success)
+        try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(heic), network: false), red: true)
+        let cleared = try await edit(heic, action: .restoreOriginal)
+        XCTAssertEqual(cleared, .success)
         try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(heic), network: false), red: true)
 
         let pair = try await livePhotoFiles(image)
@@ -213,6 +237,23 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         try assertLeftSideIsRed(try await PhotoRequests.input(for: edited, network: false), red: false)
         let restored = try await edit(live, action: .restoreOriginal)
         XCTAssertEqual(restored, .success)
+
+        // A turned Live Photo stays a Live Photo, and its still and its movie turn the same way.
+        let turnRefused = try await edit(live, action: .rotate, turns: 1)
+        XCTAssertEqual(turnRefused, .skipped(PhotoRotationService.liveConsentReason))
+        let liveWidth = try asset(live).pixelWidth, liveHeight = try asset(live).pixelHeight
+        let turnedLive = try await edit(live, action: .rotate, includeLive: true, turns: 1)
+        XCTAssertEqual(turnedLive, .success)
+        XCTAssertTrue(try asset(live).mediaSubtypes.contains(.photoLive))
+        // The shown size: the still may carry its turn as an orientation tag.
+        XCTAssertEqual(try asset(live).pixelWidth, liveHeight)
+        XCTAssertEqual(try asset(live).pixelHeight, liveWidth)
+        try await assertLiveRed(live, at: CGPoint(x: 0.5, y: 0.25))  // left side went to the top
+        let turnedAgain = try await edit(live, action: .rotate, includeLive: true, turns: 1)
+        XCTAssertEqual(turnedAgain, .success)
+        try await assertLiveRed(live, at: CGPoint(x: 0.75, y: 0.5))  // and on to the right
+        let liveBack = try await edit(live, action: .restoreOriginal)
+        XCTAssertEqual(liveBack, .success)
         try assertLeftSideIsRed(try await PhotoRequests.input(for: asset(live), network: false), red: true)
         #else
         throw XCTSkip("이 테스트는 격리된 시뮬레이터에서만 실행합니다.")
@@ -395,6 +436,45 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         }
     }
 
+    // Checks the shown still and the shown movie: red at the given relative point, blue opposite it.
+    private func assertLiveRed(_ id: String, at point: CGPoint) async throws {
+        let resources = PHAssetResource.assetResources(for: try asset(id))
+        for type in [PHAssetResourceType.fullSizePhoto, .fullSizePairedVideo] {
+            let resource = try XCTUnwrap(resources.first { $0.type == type })
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                .appendingPathExtension(type == .fullSizePhoto ? "jpg" : "mov")
+            try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: nil)
+            let shown: CGImage
+            if type == .fullSizePhoto {
+                let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+                shown = try XCTUnwrap(CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true
+                ] as CFDictionary))
+            } else {
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+                generator.appliesPreferredTrackTransform = true
+                shown = try await generator.image(at: .zero).image
+            }
+            for (sample, red) in [(point, true), (CGPoint(x: 1 - point.x, y: 1 - point.y), false)] {
+                let pixel = try color(of: shown, x: Int(sample.x * CGFloat(shown.width)), y: Int(sample.y * CGFloat(shown.height)))
+                XCTAssertGreaterThan(Int(pixel[red ? 0 : 2]) - Int(pixel[red ? 2 : 0]), 120, "\(type.rawValue) \(sample)")
+            }
+        }
+    }
+
+    private func color(of image: CGImage, x: Int, y: Int) throws -> [UInt8] {
+        let sample = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { buffer in
+            let canvas = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            canvas.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return pixel
+    }
+
     private func create(_ add: @escaping (PHAssetCreationRequest) -> Void) async throws -> String {
         var identifier: String?
         try await PHPhotoLibrary.shared().performChanges {
@@ -484,10 +564,14 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
     }
 
     private func edit(_ id: String, action: EditAction, includeLive: Bool = false,
-                      includePNG: Bool = false) async throws -> BatchOutcome {
-        switch try await PhotoEditingService.prepare(id: id, action: action, quality: 0.98,
+                      includePNG: Bool = false, turns: Int = 0) async throws -> BatchOutcome {
+        let preparation = action == .rotate
+            ? try await PhotoRotationService.prepare(id: id, turns: turns, quality: 0.98, renderer: ImageTransformService(),
+                                                     includeLive: includeLive, includePNG: includePNG, progress: { _ in })
+            : try await PhotoEditingService.prepare(id: id, action: action, quality: 0.98,
                                                     renderer: ImageTransformService(), includeLive: includeLive, includePNG: includePNG,
-                                                    progress: { _ in }) {
+                                                    progress: { _ in })
+        switch preparation {
         case .ready(let staged):
             let outcomes = await PhotoEditingService.commit([(id, staged)])
             return try XCTUnwrap(outcomes[id])

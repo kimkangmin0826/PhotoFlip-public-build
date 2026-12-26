@@ -1,5 +1,6 @@
 // Never import Photos or PhotosUI here: removing a memory must not be able to touch the photo library.
 import Combine
+import CryptoKit
 import Foundation
 import ImageIO
 import UIKit
@@ -24,6 +25,9 @@ final class MemoryStore: ObservableObject {
     @Published private(set) var importing = false
     private nonisolated let directory: URL
     private var running = 0
+    // Fires after a change the person made, not after one that came from the shared album.
+    let changed = PassthroughSubject<Void, Never>()
+    private(set) lazy var sharing = SharingModel(store: self)
 
     init(directory: URL = MemoryStore.defaultDirectory) {
         self.directory = directory
@@ -69,21 +73,118 @@ final class MemoryStore: ObservableObject {
 
     func remove(photoID: String, year: Int) throws {
         var removed: MemoryPhoto?
-        try update { removed = $0.remove(photoID: photoID, year: year) }
+        try update {
+            removed = $0.remove(photoID: photoID, year: year)
+            if removed != nil { $0.record(.delete, year: year, photoID: photoID) }
+        }
         // The file goes only after the index without it is on disk.
         if let removed { try? FileManager.default.removeItem(at: url(for: removed)) }
+        changed.send()
     }
 
     func move(year: Int, from offsets: IndexSet, to destination: Int) throws {
-        try update { $0.move(year: year, from: offsets, to: destination) }
+        try update {
+            $0.move(year: year, from: offsets, to: destination)
+            $0.record(.order, year: year)
+        }
+        changed.send()
     }
 
     func setCover(photoID: String, year: Int) throws {
-        try update { $0.setCover(photoID: photoID, year: year) }
+        try update {
+            $0.setCover(photoID: photoID, year: year)
+            $0.record(.cover, year: year)
+        }
+        changed.send()
     }
 
     func setTitle(_ title: String, year: Int) throws {
-        try update { $0.setTitle(title, year: year) }
+        try update {
+            $0.setTitle(title, year: year)
+            $0.record(.title, year: year)
+        }
+        changed.send()
+    }
+
+    // MARK: Sharing
+
+    // Keeps one copy of the list as it was before it was first shared.
+    func link() throws {
+        guard index.sharing == nil else { return }
+        let file = Self.indexURL(directory)
+        let backup = directory.appending(path: "index.before-sharing.json")
+        if FileManager.default.fileExists(atPath: file.path), !FileManager.default.fileExists(atPath: backup.path) {
+            do { try FileManager.default.copyItem(at: file, to: backup) } catch { throw MemoryError.failed(error.localizedDescription) }
+        }
+        try update { $0.link() }
+    }
+
+    func apply(_ change: (inout MemoryIndex) -> Void) throws { try update(change) }
+
+    // Writes a photo from the shared album. It shows up once a merge adds it to the index.
+    func save(download data: Data, id: String, added: Double) throws -> MemoryPhoto {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              Self.thumbnail(source, maxPixel: 16) != nil else { throw MemoryError.notAnImage }
+        let file = "\(id).jpg"
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: directory.appending(path: file), options: .atomic)
+        } catch {
+            throw MemoryError.failed(error.localizedDescription)
+        }
+        return MemoryPhoto(id: id, file: file, added: added)
+    }
+
+    func merge(_ remote: RemoteState, fetched: [(year: Int, photo: MemoryPhoto)]) throws {
+        var preview = index
+        try discard(preview.merge(remote, fetched: [])) { _ = $0.merge(remote, fetched: fetched) }
+    }
+
+    func adopt(_ old: String, as new: String, year: Int) throws {
+        var preview = index
+        try discard(preview.adopt(old, as: new, year: year)) { _ = $0.adopt(old, as: new, year: year) }
+    }
+
+    // What leaves the list without this person asking stays on this device for 30 days, in case it was a mistake.
+    // The copy is made first and the original erased last, so that stopping anywhere loses nothing.
+    func discard(_ photos: [MemoryPhoto], _ change: (inout MemoryIndex) -> Void) throws {
+        let trash = directory.appending(path: "Removed", directoryHint: .isDirectory)
+        let files = FileManager.default
+        do {
+            for photo in photos {
+                let source = url(for: photo)
+                guard files.fileExists(atPath: source.path) else { continue }
+                try files.createDirectory(at: trash, withIntermediateDirectories: true)
+                let target = trash.appending(path: photo.file)
+                if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
+                try files.copyItem(at: source, to: target)
+                // A copy keeps the old date, which would make it look 30 days old.
+                try files.setAttributes([.modificationDate: Date()], ofItemAtPath: target.path)
+            }
+        } catch {
+            throw MemoryError.failed(error.localizedDescription)
+        }
+        try update(change)
+        let listed = Set(index.years.flatMap(\.photos).map(\.file))
+        for photo in photos where !listed.contains(photo.file) { try? files.removeItem(at: url(for: photo)) }
+        for old in (try? files.contentsOfDirectory(at: trash, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            let date = (try? old.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let date, date < Date().addingTimeInterval(-30 * 86_400) { try? files.removeItem(at: old) }
+        }
+    }
+
+    // The upload copy: longest side 2048, and the hash of the untouched original for duplicate checks.
+    nonisolated func upload(for photo: MemoryPhoto) async -> (jpeg: Data, sha: String, added: Double)? {
+        let file = url(for: photo)
+        return await Task.detached(priority: .utility) {
+            guard let original = try? Data(contentsOf: file),
+                  let source = CGImageSourceCreateWithData(original as CFData, nil),
+                  let image = Self.thumbnail(source, maxPixel: 2048),
+                  let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.8) else { return nil }
+            let sha = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+            let created = (try? file.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+            return (jpeg, sha, photo.added ?? (created ?? Date()).timeIntervalSince1970)
+        }.value
     }
 
     nonisolated static func image(at url: URL, maxPixel: Int) async -> UIImage? {
@@ -137,7 +238,13 @@ final class MemoryStore: ObservableObject {
             try Self.copy(count: count, into: directory, load: load)
         }.value
         do {
-            try update { $0.append(photos, year: year, title: title) }
+            try update {
+                let isNew = $0.year(year) == nil
+                $0.append(photos, year: year, title: title)
+                // Keeps the chosen title until the album has this year.
+                if isNew { $0.record(.seed, year: year) }
+            }
+            changed.send()
         } catch {
             Self.delete(photos, in: directory)
             throw error
@@ -180,7 +287,7 @@ final class MemoryStore: ObservableObject {
                     let id = UUID().uuidString
                     let file = "\(id).\(named.isEmpty ? detected ?? "jpg" : named)"
                     try data.write(to: directory.appending(path: file))
-                    photos.append(MemoryPhoto(id: id, file: file))
+                    photos.append(MemoryPhoto(id: id, file: file, added: Date().timeIntervalSince1970))
                 }
             }
             return photos

@@ -159,12 +159,23 @@ final class PhotoFlipUITests: XCTestCase {
         let shown = photos.allElementsBoundByIndex.map(\.frame)
             .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
         // Stay clear of the auto-scroll zone at the bottom edge.
-        let last = shown.lastIndex { $0.midY < grid.frame.maxY - 110 } ?? 0
+        // The stroke must start more sideways than downwards.
+        let last = shown.lastIndex {
+            $0.midY < grid.frame.maxY - 110 && $0.midX - shown[0].midX > $0.midY - shown[0].midY + 10
+        } ?? 0
         XCTAssertGreaterThan(last, 0)
         center(shown[0]).press(forDuration: 0.05, thenDragTo: center(shown[last]))
         expect(last + 1)
         center(shown[0]).press(forDuration: 0.05, thenDragTo: center(shown[last]))
         expect(0)
+
+        // A vertical stroke scrolls and selects nothing.
+        let low = center(shown[last])
+        func rows() -> [CGFloat] { photos.allElementsBoundByIndex.map(\.frame.minY) }
+        let before = rows()
+        low.press(forDuration: 0.05, thenDragTo: low.withOffset(CGVector(dx: 0, dy: -200)))
+        expect(0)
+        XCTAssertNotEqual(rows(), before, "the grid did not scroll")
         #endif
     }
 
@@ -226,20 +237,29 @@ final class PhotoFlipUITests: XCTestCase {
                 .filter { grid.frame.contains(CGPoint(x: $0.midX, y: $0.midY)) }
                 .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
         }
-        func dragAndHold(from tile: CGRect, toY y: CGFloat) {
-            point(tile.midX, tile.midY).press(forDuration: 0.05, thenDragTo: point(grid.frame.maxX - 30, y),
+        func dragAndHold(from tile: CGRect, to end: CGPoint) {
+            // A selecting stroke must start more sideways than up or down.
+            XCTAssertGreaterThan(abs(end.x - tile.midX), abs(end.y - tile.midY))
+            point(tile.midX, tile.midY).press(forDuration: 0.05, thenDragTo: point(end.x, end.y),
                                               withVelocity: .default, thenHoldForDuration: 3)
         }
 
         let before = shownFrames()
-        dragAndHold(from: before[0], toY: grid.frame.maxY - 8)
+        let low = CGPoint(x: grid.frame.maxX - 30, y: grid.frame.maxY - 8)
+        guard let start = before.firstIndex(where: { low.x - $0.midX > low.y - $0.midY + 20 }) else {
+            return XCTFail("no tile can start a sideways stroke to the bottom edge")
+        }
+        dragAndHold(from: before[start], to: low)
         let downward = selected()
-        XCTAssertGreaterThan(downward, before.count, "holding at the bottom edge did not scroll and select")
+        XCTAssertGreaterThan(downward, before.count - start, "holding at the bottom edge did not scroll and select")
 
-        // From the far end, holding at the top edge scrolls back and removes the same stroke.
-        let after = shownFrames()
-        dragAndHold(from: after[after.count - 1], toY: grid.frame.minY + 8)
-        XCTAssertLessThan(selected(), downward - before.count, "holding at the top edge did not scroll and deselect")
+        // Starting on a selected tile, holding at the top edge scrolls back and deselects.
+        let high = CGPoint(x: grid.frame.minX + 30, y: grid.frame.minY + 8)
+        guard let end = shownFrames().last(where: { $0.midX - high.x > $0.midY - high.y + 20 }) else {
+            return XCTFail("no tile can start a sideways stroke to the top edge")
+        }
+        dragAndHold(from: end, to: high)
+        XCTAssertLessThan(selected(), downward, "holding at the top edge did not scroll and deselect")
         #endif
     }
 
@@ -284,6 +304,50 @@ final class PhotoFlipUITests: XCTestCase {
         }
         XCTAssertEqual(after, before, "the grid lost its scroll position")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '선택 '")).firstMatch.exists)
+        #endif
+    }
+
+    func testRotateButtonSitsBeforeDragSelectAndPreviews() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchArguments += ["-convertLosslessFormats", "NO"]
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 12))
+        let tiles = grid.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH '사진,'"))
+        XCTAssertTrue(tiles.element(boundBy: 2).waitForExistence(timeout: 8))
+        let sort = app.buttons["정렬"], rotate = app.buttons["90도 회전"], drag = app.buttons["선택 모드 켜기"]
+        XCTAssertLessThanOrEqual(sort.frame.maxX, rotate.frame.minX + 1)
+        XCTAssertLessThanOrEqual(rotate.frame.maxX, drag.frame.minX + 1)
+        drag.tap()
+        XCTAssertFalse(rotate.isEnabled)
+        func value(_ index: Int) -> String { tiles.element(boundBy: index).value as? String ?? "" }
+
+        tiles.element(boundBy: 0).tap()
+        rotate.tap()
+        XCTAssertTrue(app.buttons["회전 저장 1장"].waitForExistence(timeout: 5))
+        tiles.element(boundBy: 0).tap()
+
+        // Turning the second photo leaves the first one's preview as it was.
+        tiles.element(boundBy: 1).tap()
+        rotate.tap()
+        rotate.tap()
+        XCTAssertTrue(app.buttons["회전 저장 2장"].waitForExistence(timeout: 5))
+        XCTAssertTrue(value(0).contains("90도 회전"), value(0))
+        XCTAssertTrue(value(1).contains("180도 회전"), value(1))
+
+        // Reading the result of another photo's edit keeps the turns that wait. Conversion is off: it is skipped.
+        tiles.element(boundBy: 1).tap()
+        tiles.element(boundBy: 2).tap()
+        app.buttons["좌우반전"].firstMatch.tap()
+        app.scrollViews.buttons["좌우반전"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["확인"].waitForExistence(timeout: 30))
+        app.buttons["확인"].tap()
+        XCTAssertTrue(app.buttons["회전 저장 2장"].waitForExistence(timeout: 5))
+
+        app.buttons["회전 취소"].tap()
+        XCTAssertFalse(value(0).contains("회전"))
+        XCTAssertFalse(app.buttons["회전 저장 2장"].exists)
         #endif
     }
 

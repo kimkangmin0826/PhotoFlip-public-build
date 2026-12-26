@@ -84,6 +84,7 @@ struct ReviewView: View {
         case .flip: "선택한 기존 사진에 반전을 적용해요. 뽀또포토로 이미 반전한 사진은 건너뜁니다."
         case .undoFlip: "뽀또포토의 최근 좌우반전을 해제하고, 적용 전 사진 방향으로 되돌려요."
         case .restoreOriginal: "최초 원본으로 복원하면 다른 앱과 사진 앱에서 적용한 편집도 제거될 수 있어요."
+        case .rotate: ""  // saved from the gallery, never reviewed here
         case nil: "미리보기에서는 사진 보관함이 변경되지 않아요."
         }
     }
@@ -177,10 +178,12 @@ struct BatchView: View {
                                 }
                             }
                         }
-                        if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.pngConsentReason) }) {
+                        if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.pngConsentReason)
+                            || $0.outcome == .skipped(PhotoRotationService.pngConsentReason) }) {
                             Toggle(ConvertToggle.title, isOn: $convertFormats)
                         }
-                        if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.liveConsentReason) }) {
+                        if result.entries.contains(where: { $0.outcome == .skipped(PhotoEditingService.liveConsentReason)
+                            || $0.outcome == .skipped(PhotoRotationService.liveConsentReason) }) {
                             LiveToggle(isOn: $includeLive)
                         }
                         if !library.retryableIDs.isEmpty {
@@ -297,10 +300,12 @@ struct SettingsView: View {
                     Toggle("PNG·WebP·TIFF 자동 변환", isOn: $convertFormats)
                         .accessibilityIdentifier("auto-convert")
                 } footer: {
-                    Text("이 형식은 그대로 저장할 수 없어요. 켜 두면 8비트는 JPEG, 더 깊은 색은 10비트 HEIC로 바꿔 반전해요. 색 깊이와 화질이 조금 줄 수 있고, 최초 원본 복원은 가능해요.")
+                    Text("이 형식은 그대로 저장할 수 없어요. 켜 두면 8비트는 JPEG, 더 깊은 색은 10비트 HEIC로 바꿔 반전하거나 회전해요. 색 깊이와 화질이 조금 줄 수 있고, 최초 원본 복원은 가능해요.")
                 }
                 Section("개인정보 및 복원") {
                     Text("이미지는 기기에서 처리해요. iCloud에 있는 사진은 Apple 사진 보관함에서 기기로 내려받을 수 있어요.")
+                    Text("커플 공유를 연결하면 추억에 담은 사진의 사본이 서버에 업로드되어 상대 기기와 동기화돼요.")
+                        .accessibilityIdentifier("sharing-upload-notice")
                     Text("최초 원본으로 복원하면 자르기, 필터, 회전 등 모든 사진 편집이 제거될 수 있어요.")
                 }
                 Section("뽀또포토") {

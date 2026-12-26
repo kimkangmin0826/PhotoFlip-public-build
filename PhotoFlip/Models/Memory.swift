@@ -1,9 +1,12 @@
 import Foundation
 
 struct MemoryPhoto: Codable, Equatable, Identifiable {
-    let id: String
+    // Changes only when the shared album already holds the same picture under another id.
+    var id: String
     // File name inside the memories folder, never an absolute path: the app container moves on updates.
     let file: String
+    // When the photo was added, in seconds since 1970. Missing in indexes from 1.2.
+    var added: Double? = nil
 }
 
 struct MemoryYear: Codable, Equatable, Identifiable {
@@ -20,6 +23,8 @@ struct MemoryYear: Codable, Equatable, Identifiable {
 struct MemoryIndex: Codable, Equatable {
     var version = 1
     var years: [MemoryYear] = []
+    // Present once this device has tried to share; missing means the memories stay on the device.
+    var sharing: Sharing? = nil
 
     var visibleYears: [MemoryYear] {
         years.filter { !$0.photos.isEmpty }.sorted { $0.year > $1.year }

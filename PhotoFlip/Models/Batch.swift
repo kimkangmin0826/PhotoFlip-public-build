@@ -2,12 +2,15 @@ import Foundation
 
 enum EditAction: Sendable {
     case flip, undoFlip, restoreOriginal
+    // Saves the turns previewed on screen; handled by PhotoRotationService, apart from the mirror.
+    case rotate
 
     var title: String {
         switch self {
         case .flip: "좌우반전"
         case .undoFlip: "좌우반전 되돌리기"
         case .restoreOriginal: "최초 원본으로 복원"
+        case .rotate: "회전"
         }
     }
 }
@@ -40,7 +43,7 @@ struct FlipAdjustment: Codable, Equatable {
         switch action {
         case .flip: return !edit.mirrored
         case .undoFlip: return edit.mirrored
-        case .restoreOriginal: return false
+        case .restoreOriginal, .rotate: return false
         }
     }
 
@@ -81,6 +84,45 @@ struct BatchReport: Sendable {
 
     var skipped: Int {
         entries.filter { if case .skipped = $0.outcome { true } else { false } }.count
+    }
+}
+
+// What a turn leaves behind. A mirrored photo stays readable as a version 1 mirror edit, which is never
+// resumed: the mirror button works on the picture as shown, and 1.2.2 still refuses to mirror it twice.
+// Undoing that mirror after a turn needs this version (PhotoEditingService.prepare).
+struct RotationAdjustment: Codable, Equatable {
+    static let identifier = "com.photoflip.princess.rotation"
+    static let version = "1"
+    // Clockwise quarter turns from the editing base.
+    let turns: Int
+
+    static func read(identifier: String, version: String, data: Data) -> Self? {
+        let mirrorEdit = identifier == FlipAdjustment.identifier && version == FlipAdjustment.legacyVersion
+        guard mirrorEdit || identifier == Self.identifier && version == Self.version,
+              let saved = try? JSONDecoder().decode(Self.self, from: data), (0...3).contains(saved.turns) else { return nil }
+        return saved
+    }
+
+    static func write(turns: Int, mirrored: Bool) throws -> (identifier: String, version: String, data: Data) {
+        guard mirrored else {
+            return (identifier, version, try JSONEncoder().encode(Self(turns: turns)))
+        }
+        struct Both: Encodable { let transform: String; let mirrored: Bool; let turns: Int }
+        let flip = FlipAdjustment(mirrored: true)
+        return (FlipAdjustment.identifier, FlipAdjustment.legacyVersion,
+                try JSONEncoder().encode(Both(transform: flip.transform, mirrored: true, turns: turns)))
+    }
+}
+
+// Unsaved quarter turns, kept per photo: turning some never touches the others.
+enum PendingTurns {
+    static func turned(_ turns: [String: Int], ids: some Sequence<String>) -> [String: Int] {
+        var next = turns
+        for id in ids {
+            let value = ((next[id] ?? 0) + 1) % 4
+            next[id] = value == 0 ? nil : value
+        }
+        return next
     }
 }
 

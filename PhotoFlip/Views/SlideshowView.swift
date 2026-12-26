@@ -230,7 +230,9 @@ private struct MemoryManageView: View {
             Button("추억에서 빼기", role: .destructive) { attempt { try store.remove(photoID: photo.id, year: year) } }
             Button("취소", role: .cancel) {}
         } message: { _ in
-            Text("추억에서만 빠져요. 사진 보관함의 사진은 삭제하거나 바꾸지 않아요.")
+            Text(store.index.sharing == nil
+                 ? "추억에서만 빠져요. 사진 보관함의 사진은 삭제하거나 바꾸지 않아요."
+                 : "커플 공유 중이면 상대의 추억에서도 함께 빠져요. 사진 보관함의 사진은 삭제하거나 바꾸지 않아요.")
         }
         .alert("저장하지 못했어요", isPresented: Binding(get: { failure != nil },
                                                   set: { if !$0 { failure = nil } })) {
