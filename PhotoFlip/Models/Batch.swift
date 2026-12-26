@@ -96,6 +96,11 @@ struct RotationAdjustment: Codable, Equatable {
     // Clockwise quarter turns from the editing base.
     let turns: Int
 
+    // A quarter turn moves the original horizontal mirror to the vertical axis.
+    var undoVertically: Bool { turns % 2 == 1 }
+
+    func adding(_ additional: Int) -> Int { (turns + additional) % 4 }
+
     static func read(identifier: String, version: String, data: Data) -> Self? {
         let mirrorEdit = identifier == FlipAdjustment.identifier && version == FlipAdjustment.legacyVersion
         guard mirrorEdit || identifier == Self.identifier && version == Self.version,

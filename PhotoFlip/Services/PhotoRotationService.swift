@@ -53,7 +53,7 @@ enum PhotoRotationService {
             return .skip("현재 버전에서 해석할 수 없는 뽀또포토 편집입니다.")
         }
         // Earlier turns count only when the input is their base, which is when Photos hands the data over.
-        let total = ((input.adjustmentData.flatMap(saved)?.turns ?? 0) + turns) % 4
+        let total = (input.adjustmentData.flatMap(saved) ?? RotationAdjustment(turns: 0)).adding(turns)
 
         guard let inputURL = input.fullSizeImageURL else { throw PhotoError.input }
         let output = PHContentEditingOutput(contentEditingInput: input)
@@ -95,7 +95,11 @@ enum PhotoRotationService {
             }
         }
         try Task.checkCancellation()
-        let written = try RotationAdjustment.write(turns: total, mirrored: prior?.mirrored == true)
+        // A refused mirror edit already includes the earlier turns in its rendered pixels.
+        // Keep the cumulative count for undo without rendering those turns a second time.
+        let mirrored = prior?.mirrored == true
+        let savedTurns = mirrored ? (data.flatMap(saved)?.adding(turns) ?? turns) : total
+        let written = try RotationAdjustment.write(turns: savedTurns, mirrored: mirrored)
         output.adjustmentData = PHAdjustmentData(formatIdentifier: written.identifier,
                                                  formatVersion: written.version, data: written.data)
         return .ready(pending)

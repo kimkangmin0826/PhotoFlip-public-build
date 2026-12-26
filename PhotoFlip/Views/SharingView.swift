@@ -18,12 +18,13 @@ struct SharingRow: View {
                 Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
         }
-        .sheet(isPresented: $open) { SharingView(model: model) }
+        .sheet(isPresented: $open) { SharingView(model: model, store: model.store) }
     }
 }
 
 private struct SharingView: View {
     @ObservedObject var model: SharingModel
+    @ObservedObject var store: MemoryStore
     @Environment(\.dismiss) private var dismiss
     @State private var typed = ""
     @State private var recovery = ""
@@ -65,6 +66,20 @@ private struct SharingView: View {
     }
 
     @ViewBuilder private var connectedSections: some View {
+        ForEach(store.index.titleConflicts) { conflict in
+            if let local = store.index.year(conflict.year), let shared = conflict.sharedTitle {
+                Section("\(conflict.year)년 추억 제목 선택") {
+                    Text("이 기기 · \(local.title)")
+                    Text("공유 앨범 · \(shared)")
+                    if local.title.unicodeScalars.count <= 200 {
+                        Button("이 기기 제목을 두 사람에게 적용") { resolveTitle(conflict.year, keepLocal: true) }
+                    } else {
+                        Text("이 기기 제목을 공유하려면 추억에서 200자 이하로 줄여 주세요.")
+                    }
+                    Button("공유 앨범 제목 사용") { resolveTitle(conflict.year, keepLocal: false) }
+                }
+            }
+        }
         Section {
             Label(model.partner ? "두 사람이 연결됐어요" : "상대를 기다리고 있어요",
                   systemImage: model.partner ? "heart.fill" : "hourglass")
@@ -86,6 +101,15 @@ private struct SharingView: View {
             } footer: {
                 Text("기기를 바꾸거나 연결이 끊기면 필요해요. 새 기기에서 쓰면 코드가 바뀌니 다시 저장하세요. 메모 앱처럼 안전한 곳에 붙여 넣어 두고 다른 사람에게 보여 주지 마세요.")
             }
+        }
+    }
+
+    private func resolveTitle(_ year: Int, keepLocal: Bool) {
+        do {
+            try store.apply { $0.resolveTitle(year: year, keepLocal: keepLocal) }
+            model.sync()
+        } catch {
+            model.message = error.localizedDescription
         }
     }
 

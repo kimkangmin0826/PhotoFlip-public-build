@@ -91,13 +91,17 @@ enum PhotoEditingService {
         // applies a second mirror to the current render and remains v1 for that edit.
         let resumed = data.map { canResume($0, action: action) } ?? false
         let mirrorPixels = action == .flip || !resumed
+        let verticalUndo = action == .undoFlip && data.map {
+            RotationAdjustment.read(identifier: $0.formatIdentifier, version: $0.formatVersion,
+                                    data: $0.data)?.undoVertically == true
+        } == true
         let version = action == .undoFlip && !resumed ? FlipAdjustment.legacyVersion : FlipAdjustment.version
         guard let inputURL = input.fullSizeImageURL else { throw PhotoError.input }
         let output = PHContentEditingOutput(contentEditingInput: input)
         let pending: PendingEdit
         if isLive {
             guard input.livePhoto != nil else { throw PhotoError.input }
-            try await renderLive(input: input, output: output, asset: asset, mirror: mirrorPixels)
+            try await renderLive(input: input, output: output, asset: asset, mirror: mirrorPixels, vertical: verticalUndo)
             pending = PendingEdit(asset: asset, output: output)
         } else {
             var type = ImageTransformService.preferredType(of: inputURL)
@@ -124,7 +128,15 @@ enum PhotoEditingService {
             pending = PendingEdit(asset: asset, output: output, renderedURL: renderedURL)
             do {
                 try withExtendedLifetime(input) {
-                    try renderer.render(input: inputURL, orientation: input.fullSizeImageOrientation,
+                    // A half turn followed by a horizontal mirror is a vertical mirror in display space.
+                    var orientation = input.fullSizeImageOrientation
+                    if verticalUndo {
+                        guard let current = CGImagePropertyOrientation(rawValue: UInt32(clamping: orientation)) else {
+                            throw PhotoError.input
+                        }
+                        orientation = Int32(PhotoRotationService.rotatedOrientation(current, turns: 2).rawValue)
+                    }
+                    try renderer.render(input: inputURL, orientation: orientation,
                                         output: renderedURL, quality: quality, mirrorPixels: mirrorPixels, as: type)
                 }
             } catch PhotoError.unsupported(let reason) {
@@ -145,25 +157,25 @@ enum PhotoEditingService {
 
     // Frames may arrive in stored (rotated) orientation, where a display-space mirror is a vertical flip.
     static func liveFrame(_ image: CIImage, displayIsPortrait: Bool,
-                          orientation: CGImagePropertyOrientation) -> CIImage {
+                          orientation: CGImagePropertyOrientation, vertical: Bool = false) -> CIImage {
         let bounds = image.extent
         // A square frame has no aspect to compare, so only the declared orientation can tell.
         let rotated = bounds.height == bounds.width
             ? orientation.rawValue >= 5
             : (bounds.height > bounds.width) != displayIsPortrait
-        let flip = rotated
+        let flip = rotated != vertical
             ? CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.minY + bounds.maxY)
             : CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: bounds.minX + bounds.maxX, ty: 0)
         return image.transformed(by: flip)
     }
 
     private static func renderLive(input: PHContentEditingInput, output: PHContentEditingOutput,
-                                   asset: PHAsset, mirror: Bool) async throws {
+                                   asset: PHAsset, mirror: Bool, vertical: Bool) async throws {
         guard let context = PHLivePhotoEditingContext(livePhotoEditingInput: input) else { throw PhotoError.input }
         let portrait = asset.pixelHeight > asset.pixelWidth
         let orientation = context.orientation
         context.frameProcessor = { frame, _ in
-            mirror ? liveFrame(frame.image, displayIsPortrait: portrait, orientation: orientation) : frame.image
+            mirror ? liveFrame(frame.image, displayIsPortrait: portrait, orientation: orientation, vertical: vertical) : frame.image
         }
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in

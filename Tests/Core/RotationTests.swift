@@ -7,6 +7,14 @@ import XCTest
 #endif
 
 final class RotationTests: XCTestCase {
+    func testUndoAxisFollowsCumulativeTurns() {
+        for turns in 0...3 {
+            let edit = RotationAdjustment(turns: turns)
+            XCTAssertEqual(edit.undoVertically, turns == 1 || turns == 3)
+            XCTAssertEqual(edit.adding(1), (turns + 1) % 4)
+        }
+    }
+
     func testATurnedMirroredPhotoStaysAMirrorEditThatIsNeverResumed() throws {
         let written = try RotationAdjustment.write(turns: 3, mirrored: true)
         XCTAssertEqual(FlipAdjustment.decode(identifier: written.identifier, version: written.version,

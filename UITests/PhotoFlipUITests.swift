@@ -255,11 +255,16 @@ final class PhotoFlipUITests: XCTestCase {
 
         // Starting on a selected tile, holding at the top edge scrolls back and deselects.
         let high = CGPoint(x: grid.frame.minX + 30, y: grid.frame.minY + 8)
-        guard let end = shownFrames().last(where: { $0.midX - high.x > $0.midY - high.y + 20 }) else {
+        let visible = shownFrames()
+        let onScreen = photos.allElementsBoundByIndex.filter { grid.frame.intersects($0.frame) }.count
+        guard let end = visible.last(where: { $0.midX - high.x > $0.midY - high.y + 20 }) else {
             return XCTFail("no tile can start a sideways stroke to the top edge")
         }
         dragAndHold(from: end, to: high)
-        XCTAssertLessThan(selected(), downward, "holding at the top edge did not scroll and deselect")
+        let upward = selected()
+        XCTAssertLessThan(upward, downward, "holding at the top edge did not scroll and deselect")
+        // A stroke confined to the current screen can deselect at most the visible cells.
+        XCTAssertGreaterThan(downward - upward, onScreen, "holding at the top did not reach earlier rows")
         #endif
     }
 

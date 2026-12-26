@@ -7,6 +7,8 @@ struct SyncOp: Codable, Equatable, Identifiable {
     var kind: Kind
     var year: Int
     var photoID: String? = nil
+    // Retain both titles until the user chooses which one to share.
+    var sharedTitle: String? = nil
 }
 
 struct Sharing: Codable, Equatable {
@@ -56,10 +58,31 @@ extension MemoryIndex {
     // Starts sharing: titles and covers chosen before are offered to the album once.
     mutating func link() {
         guard sharing == nil else { return }
-        sharing = Sharing(outbox: visibleYears.map { SyncOp(kind: .seed, year: $0.year) })
+        sharing = Sharing(outbox: visibleYears.flatMap {
+            [SyncOp(kind: .seed, year: $0.year), SyncOp(kind: .order, year: $0.year)]
+        })
+    }
+
+    var titleConflicts: [SyncOp] {
+        sharing?.outbox.filter { $0.sharedTitle != nil && year($0.year) != nil } ?? []
+    }
+
+    mutating func resolveTitle(year: Int, keepLocal: Bool) {
+        guard let conflict = titleConflicts.first(where: { $0.year == year }),
+              let shared = conflict.sharedTitle, let local = self.year(year) else { return }
+        if keepLocal && local.title.unicodeScalars.count > 200 { return }
+        finish(conflict.id)
+        if keepLocal {
+            record(.title, year: year)
+        } else {
+            setTitle(shared, year: year)
+        }
     }
 
     mutating func record(_ kind: SyncOp.Kind, year: Int, photoID: String? = nil) {
+        if kind == .title {
+            sharing?.outbox.removeAll { $0.year == year && ($0.sharedTitle != nil || $0.kind == .title) }
+        }
         sharing?.outbox.append(SyncOp(kind: kind, year: year, photoID: photoID))
     }
 
@@ -78,9 +101,20 @@ extension MemoryIndex {
         }
     }
 
+    // An unclaimed local file may already be in the album under a different ID.
+    func unregisteredYears(_ remote: RemoteState) -> Set<Int> {
+        let ids = Set((remote.photos ?? []).map { Self.key($0.id) })
+        return Set(visibleYears.filter { memory in
+            memory.photos.contains { !ids.contains(Self.key($0.id)) }
+        }.map(\.year))
+    }
+
     func downloads(_ remote: RemoteState) -> [RemotePhoto] {
         let skip = photoKeys.union(pendingDeletes)
-        return (remote.photos ?? []).filter { !$0.deleted && $0.uploaded && !skip.contains(Self.key($0.id)) }
+        let waiting = unregisteredYears(remote)
+        return (remote.photos ?? []).filter {
+            !$0.deleted && $0.uploaded && !skip.contains(Self.key($0.id)) && !waiting.contains($0.year)
+        }
     }
 
     // The album already had this picture as `new`. Every reference moves at once.
@@ -133,9 +167,10 @@ extension MemoryIndex {
         }
         years.removeAll { $0.photos.isEmpty }
 
+        let waiting = unregisteredYears(remote)
         for at in years.indices {
             let year = years[at].year
-            if !pending(year, [.order]) {
+            if !waiting.contains(year) && !pending(year, [.order]) {
                 // Listed photos follow the album; photos it has not seen stay behind them.
                 years[at].photos = years[at].photos.enumerated().sorted { left, right in
                     let a = rows[Self.key(left.element.id)]?.position ?? .infinity
@@ -144,8 +179,21 @@ extension MemoryIndex {
                 }.map(\.element)
             }
             guard let shared = remote.years?.first(where: { $0.year == year }) else { continue }
+            if let seed = sharing?.outbox.firstIndex(where: { $0.year == year && $0.kind == .seed }),
+               !waiting.contains(year) {
+                let local = years[at].title
+                if local == shared.title || local == MemoryYear.defaultTitle(year) || pending(year, [.title]) {
+                    sharing?.outbox.remove(at: seed)
+                } else {
+                    sharing?.outbox[seed].sharedTitle = shared.title
+                }
+            }
+            if years[at].title.unicodeScalars.count > 200,
+               let edit = sharing?.outbox.firstIndex(where: { $0.year == year && $0.kind == .title }) {
+                sharing?.outbox[edit].sharedTitle = shared.title
+            }
             if !pending(year, [.title, .seed]) { years[at].title = shared.title }
-            if !pending(year, [.cover, .seed]) {
+            if !pending(year, [.cover]) && !waiting.contains(year) {
                 years[at].coverID = shared.cover.flatMap { cover in
                     years[at].photos.first { Self.key($0.id) == Self.key(cover) }?.id
                 }

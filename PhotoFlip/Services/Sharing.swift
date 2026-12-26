@@ -74,7 +74,7 @@ final class SharingModel: ObservableObject {
     @Published private(set) var code: String?
     @Published var message: String?
 
-    private let store: MemoryStore
+    let store: MemoryStore
     private var again = false
     private var refreshing: Task<Session, Error>?
     private var cancel: AnyCancellable?
@@ -244,8 +244,13 @@ final class SharingModel: ObservableObject {
             if full { break }
         }
 
+        // Confirm the IDs after claiming, before publishing an order that includes them.
+        if store.index.sharing?.outbox.contains(where: { $0.kind == .order }) == true {
+            remote = try await pull()
+            guard remote.status == "ok" else { connected = false; return }
+        }
         // Including a deletion the dedupe step just recorded.
-        try await send([.delete, .title, .cover, .order, .seed])
+        try await send([.delete, .title, .cover, .order, .seed], registeredIn: remote)
 
         remote = try await pull()
         guard remote.status == "ok", let couple = remote.couple else { connected = false; return }
@@ -284,16 +289,24 @@ final class SharingModel: ObservableObject {
             : missed > 0 ? "사진 \(missed)장은 받지 못했어요. 다음에 다시 시도해요." : nil
     }
 
-    private func send(_ kinds: [SyncOp.Kind]) async throws {
+    private func send(_ kinds: [SyncOp.Kind], registeredIn remote: RemoteState? = nil) async throws {
         for op in (store.index.sharing?.outbox ?? []).filter({ kinds.contains($0.kind) }) {
             let memory = store.index.year(op.year)
             let cover: Any = memory?.coverID.map { $0 as Any } ?? NSNull()
             var call: (String, [String: Any])?
             switch op.kind {
             case .delete: if let id = op.photoID { call = ("delete_photo", ["p_id": id, "p_year": op.year]) }
-            case .title: if let memory { call = ("set_title", ["p_year": op.year, "p_title": memory.title]) }
+            case .title:
+                if let memory {
+                    guard memory.title.unicodeScalars.count <= 200 else { continue }
+                    call = ("set_title", ["p_year": op.year, "p_title": memory.title])
+                }
             case .cover: if let id = memory?.coverID { call = ("set_cover", ["p_year": op.year, "p_id": id]) }
-            case .order: if let memory { call = ("set_order", ["p_year": op.year, "p_ids": memory.photos.map(\.id)]) }
+            case .order:
+                if let memory {
+                    guard let remote, !store.index.unregisteredYears(remote).contains(op.year) else { continue }
+                    call = ("set_order", ["p_year": op.year, "p_ids": memory.photos.map(\.id)])
+                }
             case .seed: if let memory { call = ("seed_year", ["p_year": op.year, "p_title": memory.title, "p_cover": cover]) }
             }
             if let (name, values) = call {
@@ -301,6 +314,8 @@ final class SharingModel: ObservableObject {
                 // Kept until the photos it refers to are in the album.
                 if reply.status == "pending" { continue }
                 guard reply.status == "ok" else { throw Self.error(reply.status) }
+                // A successful seed may have kept someone else's title. Check it in merge.
+                if op.kind == .seed { continue }
             }
             try store.apply { $0.finish(op.id) }
         }

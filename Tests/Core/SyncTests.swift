@@ -36,7 +36,67 @@ final class SyncTests: XCTestCase {
         index.record(.delete, year: 2026, photoID: "A")
         XCTAssertNil(index.sharing)
         index.link()
-        XCTAssertEqual(index.sharing?.outbox.map(\.kind), [.seed])
+        XCTAssertEqual(index.sharing?.outbox.map(\.kind), [.seed, .order])
+    }
+
+    func testPartialFirstUploadKeepsOrderAndDefersPossibleDuplicates() {
+        var index = MemoryIndex()
+        index.append(photos("a", "b", "c"), year: 2026, title: "여름")
+        index.link()
+        let partial = album([row("b", 1), row("c", 2), row("twin", 3), row("other", 1, year: 2025)])
+        XCTAssertEqual(index.unregisteredYears(partial), [2026])
+        XCTAssertEqual(index.downloads(partial).map(\.id), ["other"])
+        _ = index.merge(partial, fetched: [])
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["a", "b", "c"])
+        index.adopt("a", as: "twin", year: 2026)
+        XCTAssertTrue(index.unregisteredYears(partial).isEmpty)
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["twin", "b", "c"])
+        XCTAssertTrue(index.sharing?.outbox.contains { $0.kind == .order } == true)
+    }
+
+    func testFirstSyncKeepsConflictingAndLongTitlesUntilChosen() throws {
+        for title in ["우리 여행", String(repeating: "가", count: 201)] {
+            var index = MemoryIndex()
+            index.append(photos("a"), year: 2026, title: title)
+            index.link()
+            let shared = String(title.prefix(200)) == title ? "둘의 여름" : String(title.prefix(200))
+            let state = album([row("a", 1)], [RemoteYear(year: 2026, title: shared, cover: nil)])
+            _ = index.merge(state, fetched: [])
+            var saved = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+            XCTAssertEqual(saved.year(2026)?.title, title)
+            XCTAssertEqual(saved.titleConflicts.first?.sharedTitle, shared)
+            saved.resolveTitle(year: 2026, keepLocal: false)
+            XCTAssertEqual(saved.year(2026)?.title, shared)
+            XCTAssertTrue(saved.titleConflicts.isEmpty)
+        }
+    }
+
+    func testConfirmingLocalTitleQueuesAnExplicitChange() {
+        var index = MemoryIndex()
+        index.append(photos("a"), year: 2026, title: "여름")
+        index.link()
+        let state = album([row("a", 1)], [RemoteYear(year: 2026, title: "여행", cover: nil)])
+        _ = index.merge(state, fetched: [])
+        index.resolveTitle(year: 2026, keepLocal: true)
+        XCTAssertEqual(index.year(2026)?.title, "여름")
+        XCTAssertTrue(index.sharing?.outbox.contains { $0.kind == .title } == true)
+        XCTAssertTrue(index.titleConflicts.isEmpty)
+    }
+
+    func testLongTitleEditStaysLocalUntilItIsShortened() {
+        var index = linked(["a"])
+        let title = String(repeating: "가", count: 201)
+        index.setTitle(title, year: 2026)
+        index.record(.title, year: 2026)
+        let state = album([row("a", 1)], [RemoteYear(year: 2026, title: "여름", cover: nil)])
+        _ = index.merge(state, fetched: [])
+        XCTAssertEqual(index.titleConflicts.first?.sharedTitle, "여름")
+        index.resolveTitle(year: 2026, keepLocal: true)
+        XCTAssertEqual(index.year(2026)?.title, title)
+        index.setTitle("짧은 제목", year: 2026)
+        index.record(.title, year: 2026)
+        XCTAssertTrue(index.titleConflicts.isEmpty)
+        XCTAssertEqual(index.sharing?.outbox.map(\.kind), [.title])
     }
 
     func testCapitalIDsMatchTheServer() {

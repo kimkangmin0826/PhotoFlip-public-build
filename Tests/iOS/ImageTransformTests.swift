@@ -224,6 +224,12 @@ final class ImageTransformTests: XCTestCase {
         let rotated = PhotoEditingService.liveFrame(bottomRed, displayIsPortrait: true, orientation: .right)
         XCTAssertLessThan(try redAt(rotated, x: 20, y: 5), 60)
         XCTAssertGreaterThan(try redAt(rotated, x: 20, y: 25), 200)
+        let undone = PhotoEditingService.liveFrame(rotated, displayIsPortrait: false, orientation: .up, vertical: true)
+        XCTAssertGreaterThan(try redAt(undone, x: 20, y: 5), 200)
+        XCTAssertLessThan(try redAt(undone, x: 20, y: 25), 60)
+        let stored = PhotoEditingService.liveFrame(upright, displayIsPortrait: false, orientation: .right, vertical: true)
+        XCTAssertGreaterThan(try redAt(stored, x: 5, y: 15), 200)
+        XCTAssertLessThan(try redAt(stored, x: 35, y: 15), 60)
     }
 
     private func temporaryDirectory() throws -> URL {

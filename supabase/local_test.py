@@ -20,6 +20,8 @@ alter default privileges in schema public grant all on tables to anon, authentic
 alter default privileges in schema public grant execute on functions to anon, authenticated;
 """)
 db.execute(open(sys.argv[1]).read())
+if len(sys.argv) > 2:
+    db.execute(open(sys.argv[2]).read())
 failures = 0
 
 def user():
@@ -146,17 +148,31 @@ rpc(e, "delete_photo(%s,%s)", old, 2001)
 check("seed waits for a live photo", st(rpc(e, "seed_year(%s,%s,%s)", 2001, "new", None)) == "pending")
 check("title of an emptied year waits", st(rpc(e, "set_title(%s,%s)", 2001, "newer")) == "pending")
 
-# A code asked for while the seat is being moved must not come out after the move.
+# All writes queued behind a seat change must check the membership after the lock.
 import threading
-db.execute("select set_config('test.uid', %s, false)", [e])
-old_device = db.execute("select user_id from public.members where user_id = %s", [e]).fetchone()[0]
-mover = psycopg.connect(server.get_uri())
-mover.execute("select 1 from public.couples for update")
-mover.execute("update public.members set user_id = %s where user_id = %s", [user(), old_device])
-answer = []
-asking = threading.Thread(target=lambda: answer.append(rpc(e, "create_invite()")))
-asking.start(); asking.join(0.5)
-mover.commit(); asking.join(10)
-check("no code for a device replaced meanwhile", answer and st(answer[0]) == "not_member", answer)
+def check_replaced(label, call, *args):
+    old_device = db.execute("select user_id::text from public.members where slot = 2").fetchone()[0]
+    replacement = user()
+    answer = []
+    with psycopg.connect(server.get_uri()) as mover:
+        mover.execute("select 1 from public.couples for update")
+        mover.execute("update public.members set user_id = %s where user_id = %s", [replacement, old_device])
+        asking = threading.Thread(target=lambda: answer.append(rpc(old_device, call, *args)))
+        asking.start()
+        asking.join(0.2)
+        waiting = asking.is_alive()
+    asking.join(10)
+    check(label, waiting and answer and st(answer[0]) == "not_member", answer)
+
+check_replaced("no code for a device replaced meanwhile", "create_invite()")
+check_replaced("no claim after replacement", "claim_photo(%s,%s,%s,%s,%s,%s)",
+               str(uuid.uuid4()), 2026, "", h("late claim"), 100, 1.7e9)
+check_replaced("no deletion after replacement", "delete_photo(%s,%s)", q, 2026)
+check("the photo survived replacement", db.execute("select deleted_at from public.photos where id = %s", [q]).fetchone()[0] is None)
+check_replaced("no title change after replacement", "set_title(%s,%s)", 2026, "late title")
+check_replaced("no cover change after replacement", "set_cover(%s,%s)", 2026, q)
+check_replaced("no order change after replacement", "set_order(%s,%s::uuid[])", 2026, [q])
+check_replaced("no seed after replacement", "seed_year(%s,%s,%s)", 2026, "late seed", q)
+check_replaced("no upload confirmation after replacement", "mark_uploaded(%s)", q)
 print(f"{failures} failure(s)")
 sys.exit(bool(failures))

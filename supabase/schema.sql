@@ -148,13 +148,14 @@ end $$;
 
 create function public.redeem(p_code text, p_hash text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_invite public.invites; v_mine uuid := public.my_couple(); v_slot smallint; v_code text;
+declare v_invite public.invites; v_mine uuid; v_slot smallint; v_code text;
 begin
     if auth.uid() is null or p_hash is null or p_hash !~ '^[0-9a-f]{64}$' then return jsonb_build_object('status', 'invalid'); end if;
     if public.too_many('redeem') then return jsonb_build_object('status', 'locked'); end if;
     v_code := upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g'));
     -- Every join and replacement is serialised on the one couple row.
     perform 1 from public.couples for update;
+    v_mine := public.my_couple();
     select * into v_invite from public.invites where code_hash = public.hash_text(v_code);
     if v_mine is not null then
         select slot into v_slot from public.members where user_id = auth.uid();
@@ -202,10 +203,12 @@ end $$;
 
 create function public.claim_photo(p_id uuid, p_year int, p_title text, p_sha text, p_size int, p_registered double precision)
 returns jsonb language plpgsql security definer set search_path = '' as $$
-declare v_couple uuid := public.my_couple(); v_row public.photos; v_used bigint; v_title text;
+declare v_couple uuid; v_row public.photos; v_used bigint; v_title text;
 begin
+    -- Check the seat after any in-progress replacement has committed.
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
     if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
-    perform 1 from public.couples where id = v_couple for update;
     select * into v_row from public.photos where id = p_id;
     if v_row.id is not null then
         if v_row.couple_id <> v_couple then return jsonb_build_object('status', 'invalid'); end if;
@@ -245,8 +248,11 @@ end $$;
 
 create function public.mark_uploaded(p_id uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_couple uuid := public.my_couple(); v_row public.photos;
+declare v_couple uuid; v_row public.photos;
 begin
+    -- Check the seat after any in-progress replacement has committed.
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
     if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
     select * into v_row from public.photos where id = p_id and couple_id = v_couple for update;
     if v_row.id is null or v_row.deleted_at is not null then return jsonb_build_object('status', 'deleted'); end if;
@@ -262,10 +268,12 @@ end $$;
 -- The mark is written even for an unknown id, so a claim still on its way cannot bring the photo back.
 create function public.delete_photo(p_id uuid, p_year int) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_couple uuid := public.my_couple();
+declare v_couple uuid;
 begin
+    -- Check the seat after any in-progress replacement has committed.
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
     if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
-    perform 1 from public.couples where id = v_couple for update;
     insert into public.photos as p (id, couple_id, year, position, content_sha256, size_bytes, deleted_at)
         values (p_id, v_couple, p_year, 0, repeat('0', 64), 1, now())
         on conflict (id) do update set deleted_at = coalesce(p.deleted_at, now()) where p.couple_id = v_couple;
@@ -278,8 +286,11 @@ end $$;
 
 create function public.set_title(p_year int, p_title text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_couple uuid := public.my_couple();
+declare v_couple uuid;
 begin
+    -- Check the seat after any in-progress replacement has committed.
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
     if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
     -- The next photo of an emptied year resets its title, so a change waits for one.
     update public.years set title = left(btrim(p_title), 200)
@@ -292,8 +303,11 @@ end $$;
 
 create function public.set_cover(p_year int, p_id uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_couple uuid := public.my_couple();
+declare v_couple uuid;
 begin
+    -- Check the seat after any in-progress replacement has committed.
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
     if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
     if not exists (select 1 from public.photos where id = p_id) then return jsonb_build_object('status', 'pending'); end if;
     update public.years set cover_id = p_id where couple_id = v_couple and year = p_year
@@ -305,8 +319,11 @@ end $$;
 -- What a device had before it connected: fills only what nobody has chosen yet.
 create function public.seed_year(p_year int, p_title text, p_cover uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_couple uuid := public.my_couple();
+declare v_couple uuid;
 begin
+    -- Check the seat after any in-progress replacement has committed.
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
     if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
     -- A year whose photos are all gone still has its old title until a new photo arrives.
     if not exists (select 1 from public.photos where couple_id = v_couple and year = p_year and deleted_at is null)
@@ -324,8 +341,11 @@ end $$;
 -- Photos the sender has not seen keep their order behind the listed ones.
 create function public.set_order(p_year int, p_ids uuid[]) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare v_couple uuid := public.my_couple(); v_count int := coalesce(array_length(p_ids, 1), 0);
+declare v_couple uuid; v_count int := coalesce(array_length(p_ids, 1), 0);
 begin
+    -- Check the seat after any in-progress replacement has committed.
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
     if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
     update public.photos set position = coalesce(array_position(p_ids, id)::double precision, v_count + position)
         where couple_id = v_couple and year = p_year and deleted_at is null;
