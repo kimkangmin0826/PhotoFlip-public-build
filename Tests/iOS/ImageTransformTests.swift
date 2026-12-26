@@ -227,7 +227,9 @@ final class ImageTransformTests: XCTestCase {
         let undone = PhotoEditingService.liveFrame(rotated, displayIsPortrait: false, orientation: .up, vertical: true)
         XCTAssertGreaterThan(try redAt(undone, x: 20, y: 5), 200)
         XCTAssertLessThan(try redAt(undone, x: 20, y: 25), 60)
-        let stored = PhotoEditingService.liveFrame(upright, displayIsPortrait: false, orientation: .right, vertical: true)
+        // A 40×30 frame displayed upright with a quarter turn is portrait. Undoing a vertical
+        // display mirror therefore reflects the stored pixels horizontally.
+        let stored = PhotoEditingService.liveFrame(upright, displayIsPortrait: true, orientation: .right, vertical: true)
         XCTAssertGreaterThan(try redAt(stored, x: 5, y: 15), 200)
         XCTAssertLessThan(try redAt(stored, x: 35, y: 15), 60)
     }
