@@ -11,9 +11,7 @@ private enum Server {
     static let key = "sb_publishable_3teWJq4qcRMBxAuMQ4Dx1w_uh78RNIK"
 }
 
-enum SharingError: LocalizedError, Equatable {
-    case offline, full, locked, notMember, keychain, failed(Int)
-
+extension SharingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .offline: return "서버에 연결할 수 없어요. 인터넷을 확인해 주세요. 사진은 이 기기에 안전하게 있고, 다음에 다시 올려요."
@@ -22,6 +20,7 @@ enum SharingError: LocalizedError, Equatable {
         case .notMember: return "이 기기의 커플 연결이 해제됐어요."
         case .keychain: return "연결 정보를 안전하게 저장하지 못해 진행하지 않았어요."
         case .failed(let code):
+            if isAccessDenied { return "공유 앨범에 접근할 권한을 확인해 주세요. (\(code))" }
             return code >= 500 ? "공유 서버가 잠시 응답하지 않아요. 나중에 다시 해 주세요. (\(code))"
                 : "공유 서버가 요청을 처리하지 못했어요. (\(code))"
         }
@@ -211,38 +210,46 @@ final class SharingModel: ObservableObject {
         // Deletions first, so that adding the same picture again is not swallowed by the old row.
         try await send([.delete])
 
-        var full = false
-        var skipped = 0
-        for item in store.index.uploads(remote) {
-            guard store.index.photoKeys.contains(MemoryIndex.key(item.photo.id)) else { continue }
-            // One unreadable or refused photo must not hold back the others.
-            guard let file = await store.upload(for: item.photo), file.jpeg.count <= 5_000_000 else {
-                skipped += 1
-                continue
+        var uploads = PhotoTransfers()
+        var attempted = Set<String>()
+        let stored = Set((remote.photos ?? []).filter(\.stored).map { MemoryIndex.key($0.id) })
+        let missing = remote.missingFileIDs
+        try await uploads.run(store.index.uploads(remote), id: { $0.photo.id }) { item in
+            guard store.index.photoKeys.contains(MemoryIndex.key(item.photo.id)) else { return .complete }
+            var id = item.photo.id
+            let file: (jpeg: Data, sha: String, added: Double)?
+            if item.step == .confirm {
+                file = nil
+            } else {
+                guard let prepared = await store.upload(for: item.photo) else { return .unreadable }
+                guard prepared.jpeg.count <= 5_000_000 else { return .tooLarge }
+                file = prepared
             }
-            let title = store.index.year(item.year)?.title ?? ""
-            do {
-            let reply = try await rpc("claim_photo", [
-                "p_id": item.photo.id, "p_year": item.year, "p_title": title,
-                "p_sha": file.sha, "p_size": file.jpeg.count, "p_registered": file.added
-            ])
-            switch reply.status {
-            case "ok":
-                guard let id = reply.id, let couple = remote.couple else { throw SharingError.failed(0) }
-                try store.adopt(item.photo.id, as: id, year: item.year)
-                if reply.uploaded != true { try await put(file.jpeg, id: id, couple: couple) }
-            case "deleted":
-                try store.discard([item.photo]) { $0.remove(photoID: item.photo.id, year: item.year) }
-            case "full":
-                full = true
-            case let other:
-                throw Self.error(other)
+            if item.step == .claim, let file {
+                let reply = try await rpc("claim_photo", [
+                    "p_id": id, "p_year": item.year, "p_title": store.index.year(item.year)?.title ?? "",
+                    "p_sha": file.sha, "p_size": file.jpeg.count, "p_registered": file.added
+                ])
+                if reply.status == "deleted" {
+                    try store.discard([item.photo]) { $0.remove(photoID: id, year: item.year) }
+                    return .complete
+                }
+                guard reply.status == "ok", let canonical = reply.id else { throw Self.error(reply.status) }
+                try store.adopt(id, as: canonical, year: item.year)
+                id = canonical
+                if reply.uploaded == true && !missing.contains(MemoryIndex.key(id)) { return .complete }
             }
-            } catch SharingError.failed {
-                skipped += 1
+            let key = MemoryIndex.key(id)
+            guard attempted.insert(key).inserted else { return .complete }
+            if let file, !stored.contains(key) {
+                guard let couple = remote.couple else { throw SharingError.notMember }
+                try await put(file.jpeg, id: key, couple: couple)
+            } else {
+                try await confirmUpload(key)
             }
-            if full { break }
+            return .complete
         }
+        if uploads.interrupted { throw SharingError.offline }
 
         // Confirm the IDs after claiming, before publishing an order that includes them.
         if store.index.sharing?.outbox.contains(where: { $0.kind == .order }) == true {
@@ -257,36 +264,43 @@ final class SharingModel: ObservableObject {
         partner = remote.partner == true
         if partner { code = nil }
 
-        // A failure here is retried by whichever device syncs next.
-        let dead = (remote.photos ?? []).filter { $0.deleted && $0.stored }.map { "\(couple)/\($0.id).jpg" }
-        if !dead.isEmpty {
-            _ = try await request("storage/v1/object/memories", method: "DELETE",
-                                  body: try JSONSerialization.data(withJSONObject: ["prefixes": dead]))
-        }
-
         var fetched: [(year: Int, photo: MemoryPhoto)] = []
-        var failure: Error?
-        var missed = 0
-        for row in store.index.downloads(remote) {
+        var downloads = PhotoTransfers()
+        try await downloads.run(store.index.downloads(remote), id: { $0.id }) { row in
+            let data = try await request("storage/v1/object/authenticated/memories/\(couple)/\(row.id).jpg", method: "GET")
             do {
-                let data = try await request("storage/v1/object/authenticated/memories/\(couple)/\(row.id).jpg", method: "GET")
-                fetched.append((row.year, try store.save(download: data, id: row.id, added: row.registered)))
-            } catch SharingError.offline {
-                failure = SharingError.offline
-                break
-            } catch SharingError.full {
-                failure = SharingError.full
-                break
-            } catch {
-                missed += 1
+                let photo = try store.save(download: data, id: row.id, added: row.registered)
+                fetched.append((row.year, photo))
+                return .complete
+            } catch let error as MemoryError {
+                if case .notAnImage = error { return .unreadable }
+                if case .diskFull = error { return .diskFull }
+                return .failed
             }
         }
-        // What did arrive is kept.
+        // Persist successes before reporting a lost connection.
         try store.merge(remote, fetched: fetched)
-        if let failure { throw failure }
-        if full { throw SharingError.full }
-        message = skipped > 0 ? "사진 \(skipped)장은 올리지 못했어요. 이 기기에는 그대로 있고 다음에 다시 시도해요."
-            : missed > 0 ? "사진 \(missed)장은 받지 못했어요. 다음에 다시 시도해요." : nil
+        if downloads.interrupted { throw SharingError.offline }
+        // Cleanup cannot prevent a successful download from reaching the saved index.
+        let cleaned = try await remote.cleanDeletedFiles { ids in
+            let paths = ids.map { "\(couple)/\($0).jpg" }
+            _ = try await request("storage/v1/object/memories", method: "DELETE",
+                                  body: try JSONSerialization.data(withJSONObject: ["prefixes": paths]))
+        }
+        var notices: [String] = []
+        if !cleaned { notices.append("삭제된 사진의 서버 파일 정리를 다음 동기화에서 다시 시도해요.") }
+        if !remote.missingFileIDs.subtracting(store.index.photoKeys).isEmpty {
+            notices.append("서버에 사진 파일이 없어요. 사진이 남아 있는 기기에서 동기화해 주세요.")
+        }
+        if uploads.outcomes.values.contains(.full) { notices.append(SharingError.full.localizedDescription) }
+        if uploads.failures > 0 {
+            notices.append("사진 \(uploads.failures)장은 올리지 못했어요. 이 기기에 보관하고 다음에 다시 시도해요.")
+        }
+        if downloads.failures > 0 {
+            if downloads.outcomes.values.contains(.diskFull) { notices.append("기기 저장 공간이 부족해요.") }
+            notices.append("사진 \(downloads.failures)장은 받지 못했어요. 다음에 다시 시도해요.")
+        }
+        message = notices.isEmpty ? nil : notices.joined(separator: "\n")
     }
 
     private func send(_ kinds: [SyncOp.Kind], registeredIn remote: RemoteState? = nil) async throws {
@@ -304,7 +318,7 @@ final class SharingModel: ObservableObject {
             case .cover: if let id = memory?.coverID { call = ("set_cover", ["p_year": op.year, "p_id": id]) }
             case .order:
                 if let memory {
-                    guard let remote, !store.index.unregisteredYears(remote).contains(op.year) else { continue }
+                    guard let remote, store.index.canSendOrder(op.year, in: remote) else { continue }
                     call = ("set_order", ["p_year": op.year, "p_ids": memory.photos.map(\.id)])
                 }
             case .seed: if let memory { call = ("seed_year", ["p_year": op.year, "p_title": memory.title, "p_cover": cover]) }
@@ -322,17 +336,23 @@ final class SharingModel: ObservableObject {
     }
 
     private func put(_ jpeg: Data, id: String, couple: String) async throws {
-        let id = MemoryIndex.key(id)
         var failure: Error?
         do {
             _ = try await request("storage/v1/object/memories/\(couple)/\(id).jpg", method: "POST",
                                   body: jpeg, type: "image/jpeg")
+        } catch let error as SharingError where error.isAccessDenied {
+            throw error
         } catch {
             // "Already there" is also an error; the server is asked what it really has.
             failure = error
         }
+        try await confirmUpload(id, failure: failure)
+    }
+
+    private func confirmUpload(_ id: String, failure: Error? = nil) async throws {
         let reply = try await rpc("mark_uploaded", ["p_id": id])
         if reply.status == "missing" { throw failure ?? SharingError.failed(0) }
+        guard reply.status == "ok" || reply.status == "deleted" else { throw Self.error(reply.status) }
     }
 
     private static func error(_ status: String) -> SharingError {

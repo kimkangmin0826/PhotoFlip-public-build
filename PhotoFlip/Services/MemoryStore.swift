@@ -7,12 +7,13 @@ import UIKit
 import UniformTypeIdentifiers
 
 enum MemoryError: LocalizedError {
-    case unreadableIndex, notAnImage, failed(String)
+    case unreadableIndex, notAnImage, diskFull, failed(String)
 
     var errorDescription: String? {
         switch self {
         case .unreadableIndex: return "추억 목록을 읽을 수 없어 변경하지 않았습니다. 앱을 다시 실행해 주세요."
         case .notAnImage: return "사진으로 열 수 없는 파일이 있어 가져오지 않았습니다."
+        case .diskFull: return "기기 저장 공간이 부족해요."
         case .failed(let reason): return "추억을 저장하지 못했습니다. \(reason)"
         }
     }
@@ -129,6 +130,8 @@ final class MemoryStore: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: directory.appending(path: file), options: .atomic)
+        } catch CocoaError.fileWriteOutOfSpace {
+            throw MemoryError.diskFull
         } catch {
             throw MemoryError.failed(error.localizedDescription)
         }

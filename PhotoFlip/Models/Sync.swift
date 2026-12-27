@@ -1,6 +1,46 @@
 // The rules for merging the device's memories with the shared album. No files, no network.
 import Foundation
 
+enum SharingError: Error, Equatable {
+    case offline, full, locked, notMember, keychain, failed(Int)
+
+    var isAccessDenied: Bool {
+        self == .failed(401) || self == .failed(403) || self == .notMember
+    }
+}
+
+// A fresh pull and the saved index determine the next batch, even after a restart.
+// Only a lost connection stops the batch. Session and index errors still propagate.
+struct PhotoTransfers {
+    enum Outcome: Equatable {
+        case complete, unreadable, tooLarge, full, diskFull, failed, offline
+    }
+
+    private(set) var outcomes: [String: Outcome] = [:]
+
+    @MainActor
+    mutating func run<Item>(_ items: [Item], id: (Item) -> String,
+                            transfer: (Item) async throws -> Outcome) async throws {
+        for item in items {
+            let key = MemoryIndex.key(id(item))
+            guard outcomes[key] == nil else { continue }
+            do {
+                outcomes[key] = try await transfer(item)
+            } catch SharingError.failed(let status) where status != 401 && status != 403 {
+                outcomes[key] = .failed
+            } catch SharingError.full {
+                outcomes[key] = .full
+            } catch SharingError.offline {
+                outcomes[key] = .offline
+                break
+            }
+        }
+    }
+
+    var interrupted: Bool { outcomes.values.contains(.offline) }
+    var failures: Int { outcomes.values.filter { $0 != .complete }.count }
+}
+
 struct SyncOp: Codable, Equatable, Identifiable {
     enum Kind: String, Codable { case delete, title, cover, order, seed }
     var id = UUID().uuidString
@@ -39,6 +79,23 @@ struct RemoteState: Codable, Equatable {
     var partner: Bool? = nil
     var years: [RemoteYear]? = nil
     var photos: [RemotePhoto]? = nil
+
+    var missingFileIDs: Set<String> {
+        Set((photos ?? []).filter { !$0.deleted && $0.uploaded && !$0.stored }.map { MemoryIndex.key($0.id) })
+    }
+
+    // Pull is the retry queue. A successful delete disappears from it when stored becomes false.
+    @MainActor
+    func cleanDeletedFiles(_ remove: ([String]) async throws -> Void) async throws -> Bool {
+        let ids = Set((photos ?? []).filter { $0.deleted && $0.stored }.map { MemoryIndex.key($0.id) })
+        guard !ids.isEmpty else { return true }
+        do {
+            try await remove(ids.sorted())
+            return true
+        } catch SharingError.failed(let status) where (500...599).contains(status) {
+            return false
+        }
+    }
 }
 
 extension MemoryIndex {
@@ -90,30 +147,38 @@ extension MemoryIndex {
         sharing?.outbox.removeAll { $0.id == opID }
     }
 
-    // Local photos the album does not have, or has a row for but no file yet, in the order shown.
-    func uploads(_ remote: RemoteState) -> [(year: Int, photo: MemoryPhoto)] {
+    struct Upload {
+        let year: Int
+        let photo: MemoryPhoto
+        enum Step { case claim, upload, confirm }
+        let step: Step
+    }
+
+    // A registered row needs only its missing file or confirmation, never another claim.
+    func uploads(_ remote: RemoteState) -> [Upload] {
         let rows = Dictionary((remote.photos ?? []).map { (Self.key($0.id), $0) }) { first, _ in first }
         return visibleYears.reversed().flatMap { memory in
-            memory.photos.filter { photo in
-                guard let row = rows[Self.key(photo.id)] else { return true }
-                return !row.deleted && !row.uploaded
-            }.map { (memory.year, $0) }
+            memory.photos.compactMap { photo in
+                let row = rows[Self.key(photo.id)]
+                guard row?.deleted != true, !(row?.uploaded == true && row?.stored == true) else { return nil }
+                let step: Upload.Step = row == nil ? .claim : (row?.stored == true ? .confirm : .upload)
+                return Upload(year: memory.year, photo: photo, step: step)
+            }
         }
     }
 
-    // An unclaimed local file may already be in the album under a different ID.
-    func unregisteredYears(_ remote: RemoteState) -> Set<Int> {
-        let ids = Set((remote.photos ?? []).map { Self.key($0.id) })
-        return Set(visibleYears.filter { memory in
-            memory.photos.contains { !ids.contains(Self.key($0.id)) }
-        }.map(\.year))
+    // Sending a partial order would move the missing photos to the end on the server.
+    func canSendOrder(_ year: Int, in remote: RemoteState) -> Bool {
+        let local = Set((self.year(year)?.photos ?? []).map { Self.key($0.id) })
+        let rows = (remote.photos ?? []).filter { $0.year == year && !$0.deleted }
+        let registered = Set(rows.map { Self.key($0.id) })
+        return local.isSubset(of: registered) && rows.allSatisfy { !$0.uploaded || local.contains(Self.key($0.id)) }
     }
 
     func downloads(_ remote: RemoteState) -> [RemotePhoto] {
-        let skip = photoKeys.union(pendingDeletes)
-        let waiting = unregisteredYears(remote)
+        var seen = photoKeys.union(pendingDeletes)
         return (remote.photos ?? []).filter {
-            !$0.deleted && $0.uploaded && !skip.contains(Self.key($0.id)) && !waiting.contains($0.year)
+            !$0.deleted && $0.uploaded && $0.stored && seen.insert(Self.key($0.id)).inserted
         }
     }
 
@@ -167,10 +232,10 @@ extension MemoryIndex {
         }
         years.removeAll { $0.photos.isEmpty }
 
-        let waiting = unregisteredYears(remote)
         for at in years.indices {
             let year = years[at].year
-            if !waiting.contains(year) && !pending(year, [.order]) {
+            let hasUnregistered = years[at].photos.contains { rows[Self.key($0.id)] == nil }
+            if !hasUnregistered && !pending(year, [.order]) {
                 // Listed photos follow the album; photos it has not seen stay behind them.
                 years[at].photos = years[at].photos.enumerated().sorted { left, right in
                     let a = rows[Self.key(left.element.id)]?.position ?? .infinity
@@ -179,11 +244,14 @@ extension MemoryIndex {
                 }.map(\.element)
             }
             guard let shared = remote.years?.first(where: { $0.year == year }) else { continue }
-            if let seed = sharing?.outbox.firstIndex(where: { $0.year == year && $0.kind == .seed }),
-               !waiting.contains(year) {
+            let cover = years[at].coverID
+            let waitingForCover = cover.map { rows[Self.key($0)] == nil } ?? false
+            if let seed = sharing?.outbox.firstIndex(where: { $0.year == year && $0.kind == .seed }) {
                 let local = years[at].title
                 if local == shared.title || local == MemoryYear.defaultTitle(year) || pending(year, [.title]) {
-                    sharing?.outbox.remove(at: seed)
+                    if !waitingForCover || shared.cover != nil {
+                        sharing?.outbox.remove(at: seed)
+                    }
                 } else {
                     sharing?.outbox[seed].sharedTitle = shared.title
                 }
@@ -193,9 +261,14 @@ extension MemoryIndex {
                 sharing?.outbox[edit].sharedTitle = shared.title
             }
             if !pending(year, [.title, .seed]) { years[at].title = shared.title }
-            if !pending(year, [.cover]) && !waiting.contains(year) {
-                years[at].coverID = shared.cover.flatMap { cover in
-                    years[at].photos.first { Self.key($0.id) == Self.key(cover) }?.id
+            if !pending(year, [.cover]) && !waitingForCover {
+                if let id = shared.cover {
+                    // Keep the current cover while its replacement is still downloading.
+                    if let photo = years[at].photos.first(where: { Self.key($0.id) == Self.key(id) }) {
+                        years[at].coverID = photo.id
+                    }
+                } else {
+                    years[at].coverID = nil
                 }
             }
         }

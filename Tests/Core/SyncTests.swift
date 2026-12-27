@@ -39,19 +39,243 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(index.sharing?.outbox.map(\.kind), [.seed, .order])
     }
 
-    func testPartialFirstUploadKeepsOrderAndDefersPossibleDuplicates() {
+    func testPartialFirstUploadKeepsOrderAndReconcilesAliasOnRetry() {
         var index = MemoryIndex()
         index.append(photos("a", "b", "c"), year: 2026, title: "여름")
         index.link()
         let partial = album([row("b", 1), row("c", 2), row("twin", 3), row("other", 1, year: 2025)])
-        XCTAssertEqual(index.unregisteredYears(partial), [2026])
-        XCTAssertEqual(index.downloads(partial).map(\.id), ["other"])
-        _ = index.merge(partial, fetched: [])
-        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["a", "b", "c"])
+        XCTAssertFalse(index.canSendOrder(2026, in: partial))
+        XCTAssertEqual(index.downloads(partial).map(\.id), ["twin", "other"])
+        _ = index.merge(partial, fetched: [(2026, photos("twin")[0])])
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["a", "b", "c", "twin"])
         index.adopt("a", as: "twin", year: 2026)
-        XCTAssertTrue(index.unregisteredYears(partial).isEmpty)
+        XCTAssertTrue(index.canSendOrder(2026, in: partial))
         XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["twin", "b", "c"])
+        XCTAssertEqual(index.year(2026)?.photos.first?.file, "a.jpg")
+        XCTAssertTrue(index.uploads(partial).isEmpty)
+        XCTAssertEqual(index.downloads(partial).map(\.id), ["other"])
         XCTAssertTrue(index.sharing?.outbox.contains { $0.kind == .order } == true)
+    }
+
+    func testUnregisteredPhotoDoesNotBlockOtherDownloadsInItsYear() {
+        var index = linked(["missing", "ok"])
+        index.setCover(photoID: "missing", year: 2026)
+        index.record(.cover, year: 2026)
+        index.record(.order, year: 2026)
+        let state = album([row("ok", 1), row("partner", 2)],
+                          [RemoteYear(year: 2026, title: "여름", cover: "ok")])
+        XCTAssertEqual(index.uploads(state).map(\.photo.id), ["missing"])
+        XCTAssertEqual(index.downloads(state).map(\.id), ["partner"])
+        _ = index.merge(state, fetched: [(2026, photos("partner")[0])])
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["missing", "ok", "partner"])
+        XCTAssertEqual(index.year(2026)?.cover?.id, "missing")
+        XCTAssertTrue(index.downloads(state).isEmpty)
+        XCTAssertEqual(index.uploads(state).map(\.photo.id), ["missing"])
+    }
+
+    func testFailedDownloadDoesNotPublishPartialOrderOrReplaceCover() {
+        var index = linked(["b", "a"])
+        index.setCover(photoID: "b", year: 2026)
+        index.record(.order, year: 2026)
+        let state = album([row("a", 1), row("c", 2), row("b", 3), row("d", 4)],
+                          [RemoteYear(year: 2026, title: "여름", cover: "c")])
+        _ = index.merge(state, fetched: [(2026, photos("d")[0])])
+        XCTAssertFalse(index.canSendOrder(2026, in: state))
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["b", "a", "d"])
+        XCTAssertEqual(index.year(2026)?.cover?.id, "b")
+        XCTAssertEqual(index.downloads(state).map(\.id), ["c"])
+        _ = index.merge(state, fetched: [(2026, photos("c")[0])])
+        XCTAssertTrue(index.canSendOrder(2026, in: state))
+        XCTAssertEqual(index.year(2026)?.cover?.id, "c")
+        XCTAssertEqual(index.year(2026)?.title, "여름")
+    }
+
+    @MainActor
+    func testUploadFailuresAreIndependentAndOnlyIncompletePhotosRetry() async throws {
+        let index = linked(["large", "small", "bad", "huge", "refused", "last"])
+        var transfers = PhotoTransfers()
+        try await transfers.run(index.uploads(album([])), id: { $0.photo.id }) { item in
+            switch item.photo.id {
+            case "large": throw SharingError.full
+            case "bad": return .unreadable
+            case "huge": return .tooLarge
+            case "refused": throw SharingError.failed(503)
+            default: return .complete
+            }
+        }
+        XCTAssertEqual(transfers.outcomes, ["large": .full, "small": .complete, "bad": .unreadable,
+                                            "huge": .tooLarge, "refused": .failed, "last": .complete])
+        let state = album([row("small", 1), row("last", 2)])
+        XCTAssertEqual(index.uploads(state).map(\.photo.id), ["large", "bad", "huge", "refused"])
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["large", "small", "bad", "huge", "refused", "last"])
+    }
+
+    @MainActor
+    func testOfflineUploadRecoveryUsesRegisteredRowsWithoutClaimingAgain() async throws {
+        let index = linked(["a", "b", "c", "d"])
+        var transfers = PhotoTransfers()
+        try await transfers.run(index.uploads(album([])), id: { $0.photo.id }) { item in
+            if item.photo.id == "c" { throw SharingError.offline }
+            return .complete
+        }
+        XCTAssertTrue(transfers.interrupted)
+        XCTAssertNil(transfers.outcomes["d"])
+        var stored = row("c", 3, uploaded: false)
+        stored.stored = true
+        let state = album([row("a", 1), row("b", 2, uploaded: false), stored])
+        let retry = index.uploads(state)
+        XCTAssertEqual(retry.map(\.photo.id), ["b", "c", "d"])
+        XCTAssertEqual(retry.map(\.step), [.upload, .confirm, .claim])
+        XCTAssertTrue(index.uploads(album([row("a", 1), row("b", 2), row("c", 3), row("d", 4)])).isEmpty)
+    }
+
+    @MainActor
+    func testDownloadFailureAndOfflineResumePreserveCoverAndOrder() async throws {
+        var index = linked(["a"])
+        index.setCover(photoID: "a", year: 2026)
+        let state = album([row("a", 1), row("b", 2), row("c", 3), row("d", 4), row("e", 5), row("C", 3)],
+                          [RemoteYear(year: 2026, title: "여름", cover: "b")])
+        var fetched: [(year: Int, photo: MemoryPhoto)] = []
+        var transfers = PhotoTransfers()
+        try await transfers.run(index.downloads(state), id: { $0.id }) { photo in
+            if photo.id == "b" { throw SharingError.failed(500) }
+            if photo.id == "d" { throw SharingError.offline }
+            fetched.append((photo.year, photos(photo.id)[0]))
+            return .complete
+        }
+        XCTAssertEqual(transfers.outcomes, ["b": .failed, "c": .complete, "d": .offline])
+        _ = index.merge(state, fetched: fetched)
+        XCTAssertEqual(index.year(2026)?.cover?.id, "a")
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["a", "c"])
+        var resumed = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+        let retry = resumed.downloads(state)
+        XCTAssertEqual(retry.map(\.id), ["b", "d", "e"])
+        _ = resumed.merge(state, fetched: retry.map { ($0.year, photos($0.id)[0]) })
+        XCTAssertEqual(resumed.year(2026)?.photos.map(\.id), ["a", "b", "c", "d", "e"])
+        XCTAssertEqual(resumed.year(2026)?.cover?.id, "b")
+        XCTAssertEqual(resumed.year(2026)?.title, "여름")
+        XCTAssertTrue(resumed.downloads(state).isEmpty)
+    }
+
+    @MainActor
+    func testMembershipErrorsStillStopTheBatch() async throws {
+        var transfers = PhotoTransfers()
+        do {
+            try await transfers.run(["a", "b"], id: { $0 }) { _ in throw SharingError.notMember }
+            XCTFail("Membership failure must propagate")
+        } catch SharingError.notMember {
+            XCTAssertTrue(transfers.outcomes.isEmpty)
+        }
+    }
+
+    func testMissingUploadedFileUsesExistingIDAndPreservesAlbum() {
+        var index = linked(["A", "b"])
+        index.setCover(photoID: "A", year: 2026)
+        var missing = row("a", 1)
+        missing.stored = false
+        var remote = album([missing, row("b", 2)], [RemoteYear(year: 2026, title: "여름", cover: "a")])
+        let retry = index.uploads(remote)
+        XCTAssertEqual(retry.map(\.photo.id), ["A"])
+        XCTAssertEqual(retry.map(\.step), [.upload])
+        XCTAssertTrue(index.downloads(remote).isEmpty)
+        _ = index.merge(remote, fetched: [])
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["A", "b"])
+        XCTAssertEqual(index.year(2026)?.cover?.id, "A")
+        XCTAssertEqual(index.year(2026)?.title, "여름")
+        remote.photos?[0].stored = true
+        XCTAssertTrue(index.uploads(remote).isEmpty)
+    }
+
+    func testMissingFileWithoutLocalCopyWaitsForPartnerAndNeverRevivesDeletedPhoto() {
+        var missing = row("missing", 1)
+        missing.stored = false
+        let index = linked(["a", "deleted"])
+        let remote = album([missing, row("a", 2), row("deleted", 3, deleted: true), row("other", 4)])
+        XCTAssertTrue(index.uploads(remote).isEmpty)
+        XCTAssertEqual(index.downloads(remote).map(\.id), ["other"])
+    }
+
+    @MainActor
+    func testCleanup503RetriesOnlyStoredTombstonesAndKeepsDownloads() async throws {
+        var index = linked(["a"])
+        let dead = row("DEAD", 1, deleted: true)
+        var removed = row("removed", 2, deleted: true)
+        removed.stored = false
+        var remote = album([dead, row("dead", 1, deleted: true), removed, row("a", 3), row("b", 4)])
+        let fetched = index.downloads(remote)
+        XCTAssertEqual(fetched.map(\.id), ["b"])
+        _ = index.merge(remote, fetched: fetched.map { ($0.year, photos($0.id)[0]) })
+        var requests: [[String]] = []
+        let cleaned = try await remote.cleanDeletedFiles { ids in
+            requests.append(ids)
+            throw SharingError.failed(503)
+        }
+        XCTAssertFalse(cleaned)
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["a", "b"])
+        XCTAssertTrue(index.downloads(remote).isEmpty)
+        let retried = try await remote.cleanDeletedFiles { requests.append($0) }
+        XCTAssertTrue(retried)
+        remote.photos = [removed, row("a", 3), row("b", 4)]
+        let done = try await remote.cleanDeletedFiles { requests.append($0) }
+        XCTAssertTrue(done)
+        XCTAssertEqual(requests, [["dead"], ["dead"]])
+    }
+
+    @MainActor
+    func testCleanupOfflineAndPermissionErrorsAreDistinctFrom503() async throws {
+        let state = album([row("dead", 1, deleted: true)])
+        for failure in [SharingError.offline, .failed(401), .failed(403), .notMember, .locked] {
+            do {
+                _ = try await state.cleanDeletedFiles { _ in throw failure }
+                XCTFail("Expected \(failure)")
+            } catch let error as SharingError {
+                XCTAssertEqual(error, failure)
+            }
+        }
+        let retried = try await state.cleanDeletedFiles { XCTAssertEqual($0, ["dead"]) }
+        XCTAssertTrue(retried)
+    }
+
+    @MainActor
+    func testPermissionFailureStopsTransfersBut503DoesNot() async throws {
+        for code in [401, 403] {
+            var batch = PhotoTransfers()
+            do {
+                try await batch.run(["first", "denied", "last"], id: { $0 }) { id in
+                    if id == "denied" { throw SharingError.failed(code) }
+                    return .complete
+                }
+                XCTFail("Expected permission failure")
+            } catch let error as SharingError {
+                XCTAssertTrue(error.isAccessDenied)
+                XCTAssertEqual(batch.outcomes, ["first": .complete])
+            }
+        }
+        var batch = PhotoTransfers()
+        try await batch.run(["first", "failed", "last"], id: { $0 }) { id in
+            if id == "failed" { throw SharingError.failed(503) }
+            return .complete
+        }
+        XCTAssertEqual(batch.outcomes, ["first": .complete, "failed": .failed, "last": .complete])
+    }
+
+    @MainActor
+    func testRepairRetriesAfterOfflineOr503AndSkipsCompletedFile() async throws {
+        let index = linked(["a", "b"])
+        var missing = row("a", 1)
+        missing.stored = false
+        let state = album([missing, row("b", 2)])
+        for failure in [SharingError.offline, .failed(503)] {
+            var batch = PhotoTransfers()
+            try await batch.run(index.uploads(state), id: { $0.photo.id }) { item in
+                XCTAssertEqual(item.step, .upload)
+                throw failure
+            }
+            XCTAssertEqual(batch.failures, 1)
+            XCTAssertEqual(batch.interrupted, failure == .offline)
+            XCTAssertEqual(index.uploads(state).map(\.photo.id), ["a"])
+        }
+        XCTAssertTrue(index.uploads(album([row("a", 1), row("b", 2)])).isEmpty)
     }
 
     func testFirstSyncKeepsConflictingAndLongTitlesUntilChosen() throws {
