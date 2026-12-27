@@ -32,7 +32,7 @@ struct MemoryIndex: Codable, Equatable {
 
     func year(_ year: Int) -> MemoryYear? { years.first { $0.year == year } }
 
-    mutating func append(_ photos: [MemoryPhoto], year: Int, title: String?) {
+    mutating func append(_ photos: [MemoryPhoto], year: Int, title: String?, fromAlbum: Bool = false) {
         guard !photos.isEmpty else { return }
         if let at = years.firstIndex(where: { $0.year == year }) {
             years[at].photos += photos
@@ -40,6 +40,7 @@ struct MemoryIndex: Codable, Equatable {
             years.append(MemoryYear(year: year, title: cleaned(title) ?? MemoryYear.defaultTitle(year),
                                     coverID: nil, photos: photos))
         }
+        if !fromAlbum { recordImport(photos, year: year) }
     }
 
     // Returns the removed photo. A year without photos is dropped.
@@ -61,7 +62,9 @@ struct MemoryIndex: Codable, Equatable {
         var rest = photos.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
         rest.insert(contentsOf: offsets.map { photos[$0] },
                     at: destination - offsets.filter { $0 < destination }.count)
+        guard rest != photos else { return }
         years[at].photos = rest
+        recordMove(year: year, previous: photos)
     }
 
     mutating func setCover(photoID: String, year: Int) {

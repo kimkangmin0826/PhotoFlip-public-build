@@ -338,7 +338,7 @@ begin
     return jsonb_build_object('status', 'ok');
 end $$;
 
--- Photos the sender has not seen keep their order behind the listed ones.
+-- Internal helper. Only set_order_if_current is callable by app clients.
 create function public.set_order(p_year int, p_ids uuid[]) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v_couple uuid; v_count int := coalesce(array_length(p_ids, 1), 0);
@@ -353,6 +353,25 @@ begin
         return jsonb_build_object('status', 'pending');
     end if;
     return jsonb_build_object('status', 'ok');
+end $$;
+
+-- Compare the complete live order under the same lock as claims, deletes and seat changes.
+create or replace function public.set_order_if_current(p_year int, p_expected uuid[], p_ids uuid[]) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_couple uuid; v_current uuid[];
+begin
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
+    if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
+    select coalesce(array_agg(id order by position, id), array[]::uuid[]) into v_current
+        from public.photos where couple_id = v_couple and year = p_year and deleted_at is null;
+    if v_current is distinct from p_expected then return jsonb_build_object('status', 'conflict'); end if;
+    if p_ids is null or cardinality(p_ids) <> cardinality(v_current)
+        or not (p_ids @> v_current and v_current @> p_ids) then
+        return jsonb_build_object('status', 'invalid');
+    end if;
+    if p_ids = v_current then return jsonb_build_object('status', 'ok'); end if;
+    return public.set_order(p_year, p_ids);
 end $$;
 
 -- One jsonb value: a consistent snapshot that the REST row limit cannot cut short.
@@ -385,7 +404,8 @@ grant execute on function
     public.my_couple(), public.create_couple(text, text), public.create_invite(), public.redeem(text, text),
     public.recover(text, text), public.claim_photo(uuid, int, text, text, int, double precision),
     public.mark_uploaded(uuid), public.delete_photo(uuid, int), public.set_title(int, text),
-    public.set_cover(int, uuid), public.seed_year(int, text, uuid), public.set_order(int, uuid[]), public.pull()
+    public.set_cover(int, uuid), public.seed_year(int, text, uuid),
+    public.set_order_if_current(int, uuid[], uuid[]), public.pull()
     to authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

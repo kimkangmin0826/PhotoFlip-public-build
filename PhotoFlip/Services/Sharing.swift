@@ -209,6 +209,7 @@ final class SharingModel: ObservableObject {
         connected = true
         // Deletions first, so that adding the same picture again is not swallowed by the old row.
         try await send([.delete])
+        try store.apply { $0.prepareForUpload(remote) }
 
         var uploads = PhotoTransfers()
         var attempted = Set<String>()
@@ -251,13 +252,27 @@ final class SharingModel: ObservableObject {
         }
         if uploads.interrupted { throw SharingError.offline }
 
+        // The previous device may have stored the object just before losing its seat.
+        // Only confirm existing live objects. The server checks membership again under its lock.
+        let local = store.index.photoKeys
+        let awaiting = (remote.photos ?? []).filter {
+            !$0.deleted && !$0.uploaded && $0.stored && !local.contains(MemoryIndex.key($0.id))
+        }
+        try await uploads.run(awaiting, id: { $0.id }) { row in
+            let key = MemoryIndex.key(row.id)
+            if attempted.insert(key).inserted { try await confirmUpload(key) }
+            return .complete
+        }
+        if uploads.interrupted { throw SharingError.offline }
+
         // Confirm the IDs after claiming, before publishing an order that includes them.
         if store.index.sharing?.outbox.contains(where: { $0.kind == .order }) == true {
             remote = try await pull()
             guard remote.status == "ok" else { connected = false; return }
         }
         // Including a deletion the dedupe step just recorded.
-        try await send([.delete, .title, .cover, .order, .seed], registeredIn: remote)
+        try await send([.delete, .title, .cover, .seed], registeredIn: remote)
+        let orderConflict = try await sendOrders(remote)
 
         remote = try await pull()
         guard remote.status == "ok", let couple = remote.couple else { connected = false; return }
@@ -266,17 +281,23 @@ final class SharingModel: ObservableObject {
 
         var fetched: [(year: Int, photo: MemoryPhoto)] = []
         var downloads = PhotoTransfers()
-        try await downloads.run(store.index.downloads(remote), id: { $0.id }) { row in
-            let data = try await request("storage/v1/object/authenticated/memories/\(couple)/\(row.id).jpg", method: "GET")
-            do {
-                let photo = try store.save(download: data, id: row.id, added: row.registered)
-                fetched.append((row.year, photo))
-                return .complete
-            } catch let error as MemoryError {
-                if case .notAnImage = error { return .unreadable }
-                if case .diskFull = error { return .diskFull }
-                return .failed
+        do {
+            try await downloads.run(store.index.downloads(remote), id: { $0.id }) { row in
+                let data = try await request("storage/v1/object/authenticated/memories/\(couple)/\(row.id).jpg", method: "GET")
+                do {
+                    let photo = try store.save(download: data, id: row.id, added: row.registered)
+                    fetched.append((row.year, photo))
+                    return .complete
+                } catch let error as MemoryError {
+                    if case .notAnImage = error { return .unreadable }
+                    if case .diskFull = error { return .diskFull }
+                    return .failed
+                }
             }
+        } catch {
+            // Keep files received before an access failure or a rate limit stopped the batch.
+            try store.merge(remote, fetched: fetched)
+            throw error
         }
         // Persist successes before reporting a lost connection.
         try store.merge(remote, fetched: fetched)
@@ -288,6 +309,7 @@ final class SharingModel: ObservableObject {
                                   body: try JSONSerialization.data(withJSONObject: ["prefixes": paths]))
         }
         var notices: [String] = []
+        if orderConflict { notices.append("다른 기기에서도 순서를 바꿨어요. 공유 앨범의 순서를 유지했어요.") }
         if !cleaned { notices.append("삭제된 사진의 서버 파일 정리를 다음 동기화에서 다시 시도해요.") }
         if !remote.missingFileIDs.subtracting(store.index.photoKeys).isEmpty {
             notices.append("서버에 사진 파일이 없어요. 사진이 남아 있는 기기에서 동기화해 주세요.")
@@ -303,10 +325,33 @@ final class SharingModel: ObservableObject {
         message = notices.isEmpty ? nil : notices.joined(separator: "\n")
     }
 
+    private func sendOrders(_ remote: RemoteState) async throws -> Bool {
+        let years = Set((store.index.sharing?.outbox ?? []).filter { $0.kind == .order }.map(\.year))
+        var conflicted = false
+        for year in years.sorted() {
+            let plan = store.index.orderPlan(year: year, remote: remote)
+            if !plan.conflicts.isEmpty { conflicted = true }
+            if plan.target != plan.expected {
+                let reply = try await rpc("set_order_if_current", [
+                    "p_year": year, "p_expected": plan.expected, "p_ids": plan.target
+                ])
+                if reply.status == "conflict" {
+                    // The next pull reconciles the original intent with the winning order.
+                    conflicted = true
+                    continue
+                }
+                guard reply.status == "ok" else { throw Self.error(reply.status) }
+            }
+            try store.apply { index in
+                for id in plan.conflicts + plan.completed { index.finish(id) }
+            }
+        }
+        return conflicted
+    }
+
     private func send(_ kinds: [SyncOp.Kind], registeredIn remote: RemoteState? = nil) async throws {
         for op in (store.index.sharing?.outbox ?? []).filter({ kinds.contains($0.kind) }) {
             let memory = store.index.year(op.year)
-            let cover: Any = memory?.coverID.map { $0 as Any } ?? NSNull()
             var call: (String, [String: Any])?
             switch op.kind {
             case .delete: if let id = op.photoID { call = ("delete_photo", ["p_id": id, "p_year": op.year]) }
@@ -315,13 +360,17 @@ final class SharingModel: ObservableObject {
                     guard memory.title.unicodeScalars.count <= 200 else { continue }
                     call = ("set_title", ["p_year": op.year, "p_title": memory.title])
                 }
-            case .cover: if let id = memory?.coverID { call = ("set_cover", ["p_year": op.year, "p_id": id]) }
-            case .order:
-                if let memory {
-                    guard let remote, store.index.canSendOrder(op.year, in: remote) else { continue }
-                    call = ("set_order", ["p_year": op.year, "p_ids": memory.photos.map(\.id)])
+            case .cover:
+                if let id = memory?.coverID {
+                    if op.fillCoverOnly == true {
+                        guard remote?.years?.first(where: { $0.year == op.year })?.cover == nil else { continue }
+                        call = ("seed_year", ["p_year": op.year, "p_title": "", "p_cover": id])
+                    } else {
+                        call = ("set_cover", ["p_year": op.year, "p_id": id])
+                    }
                 }
-            case .seed: if let memory { call = ("seed_year", ["p_year": op.year, "p_title": memory.title, "p_cover": cover]) }
+            case .order: continue
+            case .seed: if let memory { call = ("seed_year", ["p_year": op.year, "p_title": memory.title, "p_cover": NSNull()]) }
             }
             if let (name, values) = call {
                 let reply = try await rpc(name, values)
@@ -391,7 +440,13 @@ final class SharingModel: ObservableObject {
         request.setValue(type, forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let answer: (Data, URLResponse)
-        do { answer = try await URLSession.shared.data(for: request) } catch { throw SharingError.offline }
+        do {
+            answer = try await URLSession.shared.data(for: request)
+        } catch URLError.timedOut {
+            throw SharingError.failed(408)
+        } catch {
+            throw SharingError.offline
+        }
         let status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
         switch status {
         case 200..<300: return answer.0

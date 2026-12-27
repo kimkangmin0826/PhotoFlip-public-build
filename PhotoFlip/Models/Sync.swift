@@ -41,6 +41,28 @@ struct PhotoTransfers {
     var failures: Int { outcomes.values.filter { $0 != .complete }.count }
 }
 
+struct PhotoOrder: Codable, Equatable {
+    // A move has a server baseline. An import only owns the positions of its own photos.
+    var ids: [String]
+    var base: [String]? = nil
+    var firstPull = true
+
+    func applying(to current: [String]) -> [String] {
+        let members = Set(ids)
+        let present = Set(current)
+        var ordered = ids.filter(present.contains).makeIterator()
+        return current.map { members.contains($0) ? ordered.next() ?? $0 : $0 }
+    }
+
+    func conflicts(with current: [String], previous: [String]?) -> Bool {
+        // A partner can reorder the registered part of an import while another file is pending.
+        guard let base = base ?? previous else { return false }
+        let common = Set(base).intersection(ids).intersection(current)
+        let remote = current.filter(common.contains)
+        return remote != base.filter(common.contains) && remote != ids.filter(common.contains)
+    }
+}
+
 struct SyncOp: Codable, Equatable, Identifiable {
     enum Kind: String, Codable { case delete, title, cover, order, seed }
     var id = UUID().uuidString
@@ -49,11 +71,15 @@ struct SyncOp: Codable, Equatable, Identifiable {
     var photoID: String? = nil
     // Retain both titles until the user chooses which one to share.
     var sharedTitle: String? = nil
+    var order: PhotoOrder? = nil
+    // An initial cover may fill a blank, but must never replace the partner's choice.
+    var fillCoverOnly: Bool? = nil
 }
 
 struct Sharing: Codable, Equatable {
     // Changes the server has not confirmed yet, oldest first.
     var outbox: [SyncOp] = []
+    var sharedOrders: [Int: [String]]? = nil
 }
 
 struct RemotePhoto: Codable, Equatable {
@@ -82,6 +108,14 @@ struct RemoteState: Codable, Equatable {
 
     var missingFileIDs: Set<String> {
         Set((photos ?? []).filter { !$0.deleted && $0.uploaded && !$0.stored }.map { MemoryIndex.key($0.id) })
+    }
+
+    func order(in year: Int) -> [String] {
+        var seen = Set<String>()
+        return (photos ?? []).filter { !$0.deleted && $0.year == year }
+            .sorted { $0.position == $1.position ? $0.id < $1.id : $0.position < $1.position }
+            .map { MemoryIndex.key($0.id) }
+            .filter { seen.insert($0).inserted }
     }
 
     // Pull is the retry queue. A successful delete disappears from it when stored becomes false.
@@ -115,9 +149,46 @@ extension MemoryIndex {
     // Starts sharing: titles and covers chosen before are offered to the album once.
     mutating func link() {
         guard sharing == nil else { return }
-        sharing = Sharing(outbox: visibleYears.flatMap {
-            [SyncOp(kind: .seed, year: $0.year), SyncOp(kind: .order, year: $0.year)]
-        })
+        sharing = Sharing()
+        for memory in visibleYears {
+            record(.seed, year: memory.year)
+            recordImport(memory.photos, year: memory.year)
+            preserveInitialCover(year: memory.year)
+        }
+    }
+
+    private mutating func preserveInitialCover(year: Int) {
+        guard pending(year, [.seed]), !pending(year, [.cover]), let id = self.year(year)?.coverID else { return }
+        sharing?.outbox.append(SyncOp(kind: .cover, year: year, photoID: id, fillCoverOnly: true))
+    }
+
+    mutating func recordImport(_ photos: [MemoryPhoto], year: Int) {
+        guard sharing != nil, !photos.isEmpty else { return }
+        let order = PhotoOrder(ids: photos.map { Self.key($0.id) })
+        sharing?.outbox.append(SyncOp(kind: .order, year: year, order: order))
+    }
+
+    mutating func recordMove(year: Int, previous: [MemoryPhoto]) {
+        guard let memory = self.year(year), let sharing else { return }
+        let prior = sharing.outbox.first { $0.year == year && $0.order?.base != nil }?.order?.base
+        let base = prior ?? sharing.sharedOrders?[year] ?? previous.map { Self.key($0.id) }
+        let order = PhotoOrder(ids: memory.photos.map { Self.key($0.id) }, base: base, firstPull: false)
+        self.sharing?.outbox.removeAll { $0.kind == .order && $0.year == year }
+        self.sharing?.outbox.append(SyncOp(kind: .order, year: year, order: order))
+    }
+
+    // Capture existing album rows before the first claim. They never belong to an import.
+    mutating func prepareForUpload(_ remote: RemoteState) {
+        for memory in visibleYears {
+            preserveInitialCover(year: memory.year)
+            let existing = Set(remote.order(in: memory.year))
+            for i in sharing?.outbox.indices ?? 0..<0 where sharing?.outbox[i].year == memory.year {
+                guard var change = sharing?.outbox[i].order, change.firstPull else { continue }
+                change.ids.removeAll(where: existing.contains)
+                change.firstPull = false
+                sharing?.outbox[i].order = change
+            }
+        }
     }
 
     var titleConflicts: [SyncOp] {
@@ -128,6 +199,7 @@ extension MemoryIndex {
         guard let conflict = titleConflicts.first(where: { $0.year == year }),
               let shared = conflict.sharedTitle, let local = self.year(year) else { return }
         if keepLocal && local.title.unicodeScalars.count > 200 { return }
+        preserveInitialCover(year: year)
         finish(conflict.id)
         if keepLocal {
             record(.title, year: year)
@@ -138,7 +210,15 @@ extension MemoryIndex {
 
     mutating func record(_ kind: SyncOp.Kind, year: Int, photoID: String? = nil) {
         if kind == .title {
+            preserveInitialCover(year: year)
             sharing?.outbox.removeAll { $0.year == year && ($0.sharedTitle != nil || $0.kind == .title) }
+        }
+        if kind == .cover {
+            sharing?.outbox.removeAll { $0.year == year && $0.kind == .cover }
+        }
+        if kind == .order {
+            recordMove(year: year, previous: [])
+            return
         }
         sharing?.outbox.append(SyncOp(kind: kind, year: year, photoID: photoID))
     }
@@ -167,12 +247,43 @@ extension MemoryIndex {
         }
     }
 
-    // Sending a partial order would move the missing photos to the end on the server.
+    // A partial local list must never be sent as a replacement for the whole album.
     func canSendOrder(_ year: Int, in remote: RemoteState) -> Bool {
         let local = Set((self.year(year)?.photos ?? []).map { Self.key($0.id) })
         let rows = (remote.photos ?? []).filter { $0.year == year && !$0.deleted }
         let registered = Set(rows.map { Self.key($0.id) })
-        return local.isSubset(of: registered) && rows.allSatisfy { !$0.uploaded || local.contains(Self.key($0.id)) }
+        return local.isSubset(of: registered) && rows.allSatisfy { !$0.uploaded || !$0.stored || local.contains(Self.key($0.id)) }
+    }
+
+    struct OrderPlan {
+        let expected: [String]
+        var target: [String]
+        var completed: [String] = []
+        var conflicts: [String] = []
+    }
+
+    // Project each edit onto its own slots. Include unseen rows in every server write.
+    func orderPlan(year: Int, remote: RemoteState) -> OrderPlan {
+        let current = remote.order(in: year)
+        let registered = Set(current)
+        let local = Set((self.year(year)?.photos ?? []).map { Self.key($0.id) })
+        var plan = OrderPlan(expected: current, target: current)
+        for op in sharing?.outbox ?? [] where op.kind == .order && op.year == year {
+            // Old indexes did not distinguish an import from a move. Never publish an ambiguous order.
+            guard let change = op.order else {
+                plan.completed.append(op.id)
+                continue
+            }
+            if change.conflicts(with: current, previous: sharing?.sharedOrders?[year]) {
+                plan.conflicts.append(op.id)
+                continue
+            }
+            plan.target = change.applying(to: plan.target)
+            if change.ids.allSatisfy({ registered.contains($0) || !local.contains($0) }) {
+                plan.completed.append(op.id)
+            }
+        }
+        return plan
     }
 
     func downloads(_ remote: RemoteState) -> [RemotePhoto] {
@@ -204,6 +315,12 @@ extension MemoryIndex {
         for at in sharing?.outbox.indices ?? 0..<0 where sharing?.outbox[at].photoID.map(Self.key) == oldKey {
             sharing?.outbox[at].photoID = new
         }
+        for at in sharing?.outbox.indices ?? 0..<0 {
+            guard var order = sharing?.outbox[at].order, order.ids.contains(oldKey) else { continue }
+            // An alias is already in the album. Its position belongs to the existing row.
+            order.ids.removeAll { $0 == oldKey }
+            sharing?.outbox[at].order = order
+        }
         // Removed by the user while it was being claimed: the same picture goes under the album id too.
         if !claimed && !pendingDeletes.contains(newKey) { record(.delete, year: year, photoID: new) }
         if pendingDeletes.contains(newKey) {
@@ -228,30 +345,45 @@ extension MemoryIndex {
 
         let skip = pendingDeletes
         for item in fetched where !skip.contains(Self.key(item.photo.id)) && !photoKeys.contains(Self.key(item.photo.id)) {
-            append([item.photo], year: item.year, title: nil)
+            append([item.photo], year: item.year, title: nil, fromAlbum: true)
         }
         years.removeAll { $0.photos.isEmpty }
 
         for at in years.indices {
             let year = years[at].year
-            let hasUnregistered = years[at].photos.contains { rows[Self.key($0.id)] == nil }
-            if !hasUnregistered && !pending(year, [.order]) {
-                // Listed photos follow the album; photos it has not seen stay behind them.
-                years[at].photos = years[at].photos.enumerated().sorted { left, right in
-                    let a = rows[Self.key(left.element.id)]?.position ?? .infinity
-                    let b = rows[Self.key(right.element.id)]?.position ?? .infinity
-                    return a == b ? left.offset < right.offset : a < b
-                }.map(\.element)
+            preserveInitialCover(year: year)
+            let plan = orderPlan(year: year, remote: remote)
+            if sharing?.sharedOrders == nil { sharing?.sharedOrders = [:] }
+            sharing?.sharedOrders?[year] = plan.expected
+            let local = years[at].photos
+            let registered = Set(plan.expected)
+            let byID = Dictionary(local.map { (Self.key($0.id), $0) }) { first, _ in first }
+            let localIDs = local.map { Self.key($0.id) }
+            var ids = plan.expected.filter { byID[$0] != nil }
+            ids += localIDs.filter { !registered.contains($0) }
+            if pending(year, [.order]) && !canSendOrder(year, in: remote) {
+                // Keep local slots for pending imports; other photos follow the shared order.
+                let pendingIDs = Set((sharing?.outbox ?? []).filter { $0.year == year }
+                    .flatMap { $0.order?.ids ?? [] })
+                var other = ids.filter { !pendingIDs.contains($0) }.makeIterator()
+                ids = localIDs.map { pendingIDs.contains($0) ? $0 : other.next() ?? $0 }
             }
+            for op in sharing?.outbox ?? [] where op.year == year && op.kind == .order && !plan.conflicts.contains(op.id) {
+                if let change = op.order { ids = change.applying(to: ids) }
+            }
+            years[at].photos = ids.compactMap { byID[$0] }
+            if plan.target == plan.expected {
+                for id in plan.completed { finish(id) }
+            }
+            for id in plan.conflicts { finish(id) }
             guard let shared = remote.years?.first(where: { $0.year == year }) else { continue }
-            let cover = years[at].coverID
-            let waitingForCover = cover.map { rows[Self.key($0)] == nil } ?? false
+            if shared.cover != nil {
+                sharing?.outbox.removeAll { $0.year == year && $0.fillCoverOnly == true }
+            }
             if let seed = sharing?.outbox.firstIndex(where: { $0.year == year && $0.kind == .seed }) {
                 let local = years[at].title
                 if local == shared.title || local == MemoryYear.defaultTitle(year) || pending(year, [.title]) {
-                    if !waitingForCover || shared.cover != nil {
-                        sharing?.outbox.remove(at: seed)
-                    }
+                    sharing?.outbox.remove(at: seed)
                 } else {
                     sharing?.outbox[seed].sharedTitle = shared.title
                 }
@@ -261,7 +393,7 @@ extension MemoryIndex {
                 sharing?.outbox[edit].sharedTitle = shared.title
             }
             if !pending(year, [.title, .seed]) { years[at].title = shared.title }
-            if !pending(year, [.cover]) && !waitingForCover {
+            if !pending(year, [.cover]) {
                 if let id = shared.cover {
                     // Keep the current cover while its replacement is still downloading.
                     if let photo = years[at].photos.first(where: { Self.key($0.id) == Self.key(id) }) {

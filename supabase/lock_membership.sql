@@ -166,6 +166,7 @@ begin
     return jsonb_build_object('status', 'ok');
 end $$;
 
+-- Internal helper. Only set_order_if_current is callable by app clients.
 create or replace function public.set_order(p_year int, p_ids uuid[]) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare v_couple uuid; v_count int := coalesce(array_length(p_ids, 1), 0);
@@ -181,5 +182,27 @@ begin
     end if;
     return jsonb_build_object('status', 'ok');
 end $$;
+
+-- Compare the complete live order under the same lock as claims, deletes and seat changes.
+create or replace function public.set_order_if_current(p_year int, p_expected uuid[], p_ids uuid[]) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_couple uuid; v_current uuid[];
+begin
+    perform 1 from public.couples for update;
+    v_couple := public.my_couple();
+    if v_couple is null then return jsonb_build_object('status', 'not_member'); end if;
+    select coalesce(array_agg(id order by position, id), array[]::uuid[]) into v_current
+        from public.photos where couple_id = v_couple and year = p_year and deleted_at is null;
+    if v_current is distinct from p_expected then return jsonb_build_object('status', 'conflict'); end if;
+    if p_ids is null or cardinality(p_ids) <> cardinality(v_current)
+        or not (p_ids @> v_current and v_current @> p_ids) then
+        return jsonb_build_object('status', 'invalid');
+    end if;
+    if p_ids = v_current then return jsonb_build_object('status', 'ok'); end if;
+    return public.set_order(p_year, p_ids);
+end $$;
+revoke execute on function public.set_order(int, uuid[]) from public, anon, authenticated;
+revoke execute on function public.set_order_if_current(int, uuid[], uuid[]) from public, anon, authenticated;
+grant execute on function public.set_order_if_current(int, uuid[], uuid[]) to authenticated;
 
 commit;

@@ -278,6 +278,221 @@ final class SyncTests: XCTestCase {
         XCTAssertTrue(index.uploads(album([row("a", 1), row("b", 2)])).isEmpty)
     }
 
+    func testSecondDeviceDoesNotOverwriteSharedOrderAcrossSyncs() throws {
+        var index = MemoryIndex()
+        index.append(photos("b1", "b2"), year: 2026, title: "여름")
+        index.link()
+        let state = album([row("a1", 1), row("a2", 2), row("b1", 3), row("b2", 4)])
+        _ = index.merge(state, fetched: photos("a1", "a2").map { (2026, $0) })
+        var restored = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+        _ = restored.merge(state, fetched: [])
+        XCTAssertEqual(restored.year(2026)?.photos.map(\.id), ["a1", "a2", "b1", "b2"])
+        XCTAssertFalse(restored.sharing!.outbox.contains { $0.kind == .order })
+    }
+
+    func testAddingPhotosAfterLinkPreservesImportOrderOnRetry() throws {
+        var index = linked(["old"])
+        index.append(photos("a", "b", "c"), year: 2026, title: nil)
+        let partial = album([row("old", 1), row("b", 2), row("c", 3)])
+        _ = index.merge(partial, fetched: [])
+        var restored = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+        let retry = album([row("old", 1), row("b", 2), row("c", 3), row("a", 4)])
+        _ = restored.merge(retry, fetched: [])
+        XCTAssertEqual(restored.year(2026)?.photos.map(\.id), ["old", "a", "b", "c"])
+        XCTAssertTrue(restored.sharing!.outbox.contains { $0.kind == .order })
+        let plan = restored.orderPlan(year: 2026, remote: retry)
+        XCTAssertEqual(plan.expected, ["old", "b", "c", "a"])
+        XCTAssertEqual(plan.target, ["old", "a", "b", "c"])
+        _ = restored.merge(album([row("old", 1), row("a", 2), row("b", 3), row("c", 4)]), fetched: [])
+        XCTAssertFalse(restored.sharing!.outbox.contains { $0.kind == .order })
+    }
+
+    func testConcurrentMovesKeepWinningServerOrderAndNewPhotos() throws {
+        var first = linked(["a", "b", "c"])
+        let initial = album([row("a", 1), row("b", 2), row("c", 3)])
+        _ = first.merge(initial, fetched: [])
+        var second = first
+        first.move(year: 2026, from: IndexSet(integer: 0), to: 3)
+        second.move(year: 2026, from: IndexSet(integer: 2), to: 0)
+        let winner = first.orderPlan(year: 2026, remote: initial)
+        XCTAssertEqual(winner.target, ["b", "c", "a"])
+        XCTAssertEqual(second.orderPlan(year: 2026, remote: initial).target, ["c", "a", "b"])
+        let updated = album([row("b", 1), row("c", 2), row("a", 3), row("new", 4)])
+        var restored = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(second))
+        let conflict = restored.orderPlan(year: 2026, remote: updated)
+        XCTAssertEqual(conflict.conflicts.count, 1)
+        XCTAssertEqual(conflict.expected, conflict.target)
+        _ = restored.merge(updated, fetched: [(2026, photos("new")[0])])
+        XCTAssertEqual(restored.year(2026)?.photos.map(\.id), ["b", "c", "a", "new"])
+        XCTAssertTrue(restored.sharing!.outbox.isEmpty)
+    }
+
+    func testLostOrderReplyDoesNotResendAppliedMoveAfterRestart() throws {
+        var index = linked(["a", "b", "c"])
+        let initial = album([row("a", 1), row("b", 2), row("c", 3)])
+        _ = index.merge(initial, fetched: [])
+        index.move(year: 2026, from: IndexSet(integer: 0), to: 3)
+        let sent = index.orderPlan(year: 2026, remote: initial)
+        XCTAssertEqual(sent.target, ["b", "c", "a"])
+        let saved = try JSONEncoder().encode(index)
+        let applied = album([row("b", 1), row("c", 2), row("a", 3), row("d", 4)])
+        var resumed = try JSONDecoder().decode(MemoryIndex.self, from: saved)
+        let retry = resumed.orderPlan(year: 2026, remote: applied)
+        XCTAssertEqual(retry.target, retry.expected)
+        XCTAssertTrue(retry.conflicts.isEmpty)
+        XCTAssertEqual(retry.completed.count, 1)
+        _ = resumed.merge(applied, fetched: [(2026, photos("d")[0])])
+        XCTAssertEqual(resumed.year(2026)?.photos.map(\.id), ["b", "c", "a", "d"])
+        XCTAssertFalse(resumed.sharing!.outbox.contains { $0.kind == .order })
+
+        let changed = album([row("c", 1), row("a", 2), row("b", 3)])
+        let stale = index.orderPlan(year: 2026, remote: changed)
+        XCTAssertEqual(stale.conflicts.count, 1)
+        XCTAssertEqual(stale.target, ["c", "a", "b"])
+    }
+
+    func testOfflineMoveAfterDeviceReplacementPreservesRemoteChangesAndDeletion() throws {
+        var index = linked(["a", "b", "c"])
+        _ = index.merge(album([row("a", 1), row("b", 2), row("c", 3)]), fetched: [])
+        index.move(year: 2026, from: IndexSet(integer: 0), to: 3)
+        var restored = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+        let latest = album([row("c", 1), row("a", 2), row("b", 3, deleted: true), row("new", 4)])
+        let plan = restored.orderPlan(year: 2026, remote: latest)
+        XCTAssertEqual(plan.expected, ["c", "a", "new"])
+        XCTAssertEqual(plan.target, plan.expected)
+        let deleted = restored.merge(latest, fetched: [(2026, photos("new")[0])])
+        XCTAssertEqual(deleted.map(\.id), ["b"])
+        XCTAssertEqual(restored.year(2026)?.photos.map(\.id), ["c", "a", "new"])
+        XCTAssertTrue(restored.sharing!.outbox.isEmpty)
+    }
+
+    func testImportDoesNotMoveExistingPhotosOrOverwriteLaterPartnerChanges() {
+        var index = MemoryIndex()
+        index.append(photos("old2", "old1", "a", "b", "c"), year: 2026, title: "여름")
+        index.link()
+        index.prepareForUpload(album([row("old1", 1), row("old2", 2)]))
+        let first = album([row("old2", 1), row("old1", 2), row("b", 3), row("partner", 4), row("c", 5)])
+        _ = index.merge(first, fetched: [(2026, photos("partner")[0])])
+        let retry = album([row("old1", 1), row("old2", 2), row("b", 3), row("partner", 4), row("c", 5), row("a", 6)])
+        let plan = index.orderPlan(year: 2026, remote: retry)
+        XCTAssertEqual(plan.target, ["old1", "old2", "a", "partner", "b", "c"])
+        XCTAssertEqual(plan.completed.count, 1)
+        XCTAssertTrue(plan.conflicts.isEmpty)
+    }
+
+    func testPartnerReorderingDuringPartialImportIsNotUndoneOnRetry() throws {
+        var index = linked(["old"])
+        index.append(photos("a", "b", "c"), year: 2026, title: nil)
+        index.prepareForUpload(album([row("old", 1)]))
+        _ = index.merge(album([row("old", 1), row("b", 2), row("c", 3)]), fetched: [])
+        var restored = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+        let changed = album([row("old", 1), row("c", 2), row("b", 3), row("a", 4)])
+        let plan = restored.orderPlan(year: 2026, remote: changed)
+        XCTAssertEqual(plan.conflicts.count, 1)
+        XCTAssertEqual(plan.target, ["old", "c", "b", "a"])
+        _ = restored.merge(changed, fetched: [])
+        XCTAssertEqual(restored.year(2026)?.photos.map(\.id), ["old", "c", "b", "a"])
+        XCTAssertTrue(restored.sharing!.outbox.isEmpty)
+    }
+
+    func testPermanentFailureStillAllowsReorderingAvailablePhotos() {
+        var index = linked(["a", "b"])
+        let initial = album([row("a", 1), row("b", 2)])
+        _ = index.merge(initial, fetched: [])
+        index.append(photos("unreadable"), year: 2026, title: nil)
+        index.move(year: 2026, from: IndexSet(integer: 1), to: 0)
+        var missing = row("missing", 3)
+        missing.stored = false
+        let state = album([row("a", 1), row("b", 2), missing])
+        let plan = index.orderPlan(year: 2026, remote: state)
+        XCTAssertEqual(plan.target, ["b", "a", "missing"])
+        let changed = album([row("b", 1), row("a", 2), missing])
+        _ = index.merge(changed, fetched: [])
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["b", "a", "unreadable"])
+        XCTAssertEqual(index.orderPlan(year: 2026, remote: changed).target, ["b", "a", "missing"])
+    }
+
+    func testNoOpMoveAndLegacyOrderDoNotPublishLocalOrder() {
+        var index = linked(["a", "b"])
+        index.move(year: 2026, from: IndexSet(integer: 0), to: 1)
+        XCTAssertTrue(index.sharing!.outbox.isEmpty)
+        index.sharing?.outbox.append(SyncOp(kind: .order, year: 2026))
+        let state = album([row("b", 1), row("a", 2)])
+        let plan = index.orderPlan(year: 2026, remote: state)
+        XCTAssertEqual(plan.target, ["b", "a"])
+        _ = index.merge(state, fetched: [])
+        XCTAssertEqual(index.year(2026)?.photos.map(\.id), ["b", "a"])
+        XCTAssertTrue(index.sharing!.outbox.isEmpty)
+    }
+
+    func testResolvingTitleOfflineKeepsUnregisteredCover() throws {
+        for choice in ["local", "shared", "edit"] {
+            var index = MemoryIndex()
+            index.append(photos("x", "b"), year: 2026, title: "로컬")
+            index.setCover(photoID: "x", year: 2026)
+            index.link()
+            let pending = album([row("b", 1)], [RemoteYear(year: 2026, title: "공유", cover: nil)])
+            _ = index.merge(pending, fetched: [])
+            XCTAssertEqual(index.titleConflicts.first?.sharedTitle, "공유")
+            if choice == "edit" {
+                index.setTitle("새 제목", year: 2026)
+                index.record(.title, year: 2026)
+            } else {
+                index.resolveTitle(year: 2026, keepLocal: choice == "local")
+            }
+            var restored = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+            let retry = album([row("b", 1), row("x", 2)], [RemoteYear(year: 2026, title: "공유", cover: nil)])
+            _ = restored.merge(retry, fetched: [])
+            XCTAssertEqual(restored.year(2026)?.coverID, "x", choice)
+            XCTAssertTrue(restored.sharing!.outbox.contains { $0.kind == .cover }, choice)
+            XCTAssertTrue(restored.titleConflicts.isEmpty)
+        }
+    }
+
+    func testExplicitCoverChangeDuringTitleConflictSurvivesOfflineAndPartnerCover() throws {
+        for keepLocal in [true, false] {
+            var index = MemoryIndex()
+            index.append(photos("a", "b", "x"), year: 2026, title: "로컬")
+            index.setCover(photoID: "a", year: 2026)
+            index.link()
+            let partial = album([row("a", 1), row("b", 2)], [RemoteYear(year: 2026, title: "공유", cover: "b")])
+            _ = index.merge(partial, fetched: [])
+            XCTAssertEqual(index.titleConflicts.first?.sharedTitle, "공유")
+            index.setCover(photoID: "x", year: 2026)
+            index.record(.cover, year: 2026)
+            index.resolveTitle(year: 2026, keepLocal: keepLocal)
+            var resumed = try JSONDecoder().decode(MemoryIndex.self, from: JSONEncoder().encode(index))
+            let latest = album([row("a", 1), row("b", 2), row("x", 3)],
+                               [RemoteYear(year: 2026, title: "공유", cover: "a")])
+            _ = resumed.merge(latest, fetched: [])
+            XCTAssertEqual(resumed.year(2026)?.coverID, "x")
+            XCTAssertEqual(resumed.year(2026)?.title, keepLocal ? "로컬" : "공유")
+            XCTAssertTrue(resumed.titleConflicts.isEmpty)
+            let covers = resumed.sharing!.outbox.filter { $0.kind == .cover }
+            XCTAssertEqual(covers.count, 1)
+            XCTAssertNotEqual(covers.first?.fillCoverOnly, true)
+            XCTAssertEqual(resumed.sharing!.outbox.contains { $0.kind == .title }, keepLocal)
+        }
+    }
+
+    func testCoverWaitingDoesNotCreateFalseTitleConflictOrReplacePartnersCover() {
+        var index = MemoryIndex()
+        index.append(photos("x", "b"), year: 2026, title: "여름")
+        index.setCover(photoID: "x", year: 2026)
+        index.link()
+        let partial = album([row("b", 1)], [RemoteYear(year: 2026, title: "여름", cover: nil)])
+        _ = index.merge(partial, fetched: [])
+        let changed = album([row("b", 1)], [RemoteYear(year: 2026, title: "새 제목", cover: nil)])
+        _ = index.merge(changed, fetched: [])
+        XCTAssertTrue(index.titleConflicts.isEmpty)
+        XCTAssertEqual(index.year(2026)?.title, "새 제목")
+        XCTAssertEqual(index.year(2026)?.coverID, "x")
+        let partnerChoice = album([row("b", 1)], [RemoteYear(year: 2026, title: "새 제목", cover: "b")])
+        _ = index.merge(partnerChoice, fetched: [])
+        XCTAssertEqual(index.year(2026)?.coverID, "b")
+        XCTAssertFalse(index.sharing!.outbox.contains { $0.kind == .cover })
+    }
+
     func testFirstSyncKeepsConflictingAndLongTitlesUntilChosen() throws {
         for title in ["우리 여행", String(repeating: "가", count: 201)] {
             var index = MemoryIndex()

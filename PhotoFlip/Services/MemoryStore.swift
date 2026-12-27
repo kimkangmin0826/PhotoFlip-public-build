@@ -86,7 +86,6 @@ final class MemoryStore: ObservableObject {
     func move(year: Int, from offsets: IndexSet, to destination: Int) throws {
         try update {
             $0.move(year: year, from: offsets, to: destination)
-            $0.record(.order, year: year)
         }
         changed.send()
     }

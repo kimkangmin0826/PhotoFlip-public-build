@@ -112,8 +112,24 @@ check("seed fills cover only", pulled["years"][0] == {"year": 2026, "title": "í•
 check("title waits", st(rpc(a, "set_title(%s,%s)", 1999, "x")) == "pending")
 check("cover waits", st(rpc(a, "set_cover(%s,%s)", 2026, str(uuid.uuid4()))) == "pending")
 q = str(uuid.uuid4()); claim(a, q, h("q"))
-check("order", st(run(a, "select public.set_order(%s, %s::uuid[])", [2026, [q, p]])[0][0]) == "ok"
+legacy_order = "set_order(%s,%s::uuid[])"
+guarded_order = "set_order_if_current(%s,%s::uuid[],%s::uuid[])"
+check("order through guarded RPC", st(rpc(a, guarded_order, 2026, [p, q], [q, p])) == "ok"
       and [x["id"] for x in rpc(a, "pull()")["photos"]] == [q, p])
+check("internal order helper denied to anon", rpc(None, legacy_order, 2026, [p, q], role="anon") == "ERR 42501")
+check("internal order helper denied to member", rpc(a, legacy_order, 2026, [p, q]) == "ERR 42501")
+check("internal order helper denied to outsider", rpc(c, legacy_order, 2026, [p, q]) == "ERR 42501")
+check("guarded order denied to outsider", st(rpc(c, guarded_order, 2026, [q, p], [p, q])) == "not_member")
+check("guarded order denied to anon", rpc(None, guarded_order, 2026, [q, p], [p, q], role="anon") == "ERR 42501")
+check("guarded order rejects incomplete list", st(rpc(a, guarded_order, 2026, [q, p], [q])) == "invalid")
+check("guarded order rejects duplicate", st(rpc(a, guarded_order, 2026, [q, p], [q, q])) == "invalid")
+check("guarded order accepts current snapshot", st(rpc(a, guarded_order, 2026, [q, p], [p, q])) == "ok")
+check("late legacy request cannot overwrite guarded order", rpc(b, legacy_order, 2026, [q, p]) == "ERR 42501"
+      and [x["id"] for x in rpc(a, "pull()")["photos"]] == [p, q])
+check("lost order reply cannot apply twice", st(rpc(a, guarded_order, 2026, [q, p], [p, q])) == "conflict"
+      and [x["id"] for x in rpc(a, "pull()")["photos"]] == [p, q])
+check("stale device cannot undo partner order", st(rpc(b, guarded_order, 2026, [q, p], [q, p])) == "conflict"
+      and [x["id"] for x in rpc(a, "pull()")["photos"]] == [p, q])
 # The answer to the twin's claim was lost, then the user removed it.
 check("delete by the requested id", st(rpc(b, "delete_photo(%s,%s)", twin, 2026)) == "ok"
       and next(x for x in rpc(a, "pull()")["photos"] if x["id"] == p)["deleted"])
@@ -171,7 +187,8 @@ check_replaced("no deletion after replacement", "delete_photo(%s,%s)", q, 2026)
 check("the photo survived replacement", db.execute("select deleted_at from public.photos where id = %s", [q]).fetchone()[0] is None)
 check_replaced("no title change after replacement", "set_title(%s,%s)", 2026, "late title")
 check_replaced("no cover change after replacement", "set_cover(%s,%s)", 2026, q)
-check_replaced("no order change after replacement", "set_order(%s,%s::uuid[])", 2026, [q])
+check("no direct order change after replacement", rpc(b, legacy_order, 2026, [q]) == "ERR 42501")
+check_replaced("no guarded order change after replacement", guarded_order, 2026, [q], [q])
 check_replaced("no seed after replacement", "seed_year(%s,%s,%s)", 2026, "late seed", q)
 check_replaced("no upload confirmation after replacement", "mark_uploaded(%s)", q)
 print(f"{failures} failure(s)")
