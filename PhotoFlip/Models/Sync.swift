@@ -41,6 +41,29 @@ struct PhotoTransfers {
     var failures: Int { outcomes.values.filter { $0 != .complete }.count }
 }
 
+// "full" only tells us that a JPEG of this size did not fit. The bound expires on each pull.
+struct ClaimCapacity {
+    private var rejectedAt = Int.max
+    private(set) var sizes: [String: Int]
+
+    init(sizes: [String: Int] = [:]) {
+        self.sizes = sizes
+    }
+
+    func canPrepare(_ id: String) -> Bool {
+        (sizes[id] ?? 1) < rejectedAt
+    }
+
+    mutating func canClaim(_ id: String, bytes: Int) -> Bool {
+        sizes[id] = bytes
+        return bytes < rejectedAt
+    }
+
+    mutating func reject(_ id: String) {
+        if let bytes = sizes[id] { rejectedAt = min(rejectedAt, bytes) }
+    }
+}
+
 struct PhotoOrder: Codable, Equatable {
     // A move has a server baseline. An import only owns the positions of its own photos.
     var ids: [String]
@@ -80,6 +103,10 @@ struct Sharing: Codable, Equatable {
     // Changes the server has not confirmed yet, oldest first.
     var outbox: [SyncOp] = []
     var sharedOrders: [Int: [String]]? = nil
+    // Saved before the request. A lost reply must not turn our own write into a partner conflict.
+    var pendingOrders: [Int: MemoryIndex.OrderPlan]? = nil
+    // Only sizes of deferred claims are saved, never the JPEGs or a stale capacity limit.
+    var deferredClaimSizes: [String: Int]? = nil
 }
 
 struct RemotePhoto: Codable, Equatable {
@@ -138,6 +165,12 @@ extension MemoryIndex {
 
     var photoKeys: Set<String> { Set(years.flatMap(\.photos).map { Self.key($0.id) }) }
 
+    // An empty seed leaves the server title alone until a valid title is chosen.
+    func titleForRegistration(year: Int) -> String {
+        guard let title = self.year(year)?.title, title.unicodeScalars.count <= 200 else { return "" }
+        return title
+    }
+
     private var pendingDeletes: Set<String> {
         Set((sharing?.outbox ?? []).filter { $0.kind == .delete }.compactMap(\.photoID).map(Self.key))
     }
@@ -180,6 +213,7 @@ extension MemoryIndex {
     // Capture existing album rows before the first claim. They never belong to an import.
     mutating func prepareForUpload(_ remote: RemoteState) {
         for memory in visibleYears {
+            reconcileOrder(year: memory.year, remote: remote)
             preserveInitialCover(year: memory.year)
             let existing = Set(remote.order(in: memory.year))
             for i in sharing?.outbox.indices ?? 0..<0 where sharing?.outbox[i].year == memory.year {
@@ -237,7 +271,7 @@ extension MemoryIndex {
     // A registered row needs only its missing file or confirmation, never another claim.
     func uploads(_ remote: RemoteState) -> [Upload] {
         let rows = Dictionary((remote.photos ?? []).map { (Self.key($0.id), $0) }) { first, _ in first }
-        return visibleYears.reversed().flatMap { memory in
+        let items: [Upload] = visibleYears.reversed().flatMap { memory in
             memory.photos.compactMap { photo in
                 let row = rows[Self.key(photo.id)]
                 guard row?.deleted != true, !(row?.uploaded == true && row?.stored == true) else { return nil }
@@ -245,6 +279,12 @@ extension MemoryIndex {
                 return Upload(year: memory.year, photo: photo, step: step)
             }
         }
+        guard let sizes = sharing?.deferredClaimSizes, !sizes.isEmpty else { return items }
+        // Try the smallest known deferred claim first. Only the transfer queue changes.
+        func priority(_ item: Upload) -> Int {
+            item.step == .claim ? sizes[Self.key(item.photo.id)] ?? Int.max : 0
+        }
+        return items.sorted { priority($0) < priority($1) }
     }
 
     // A partial local list must never be sent as a replacement for the whole album.
@@ -255,11 +295,42 @@ extension MemoryIndex {
         return local.isSubset(of: registered) && rows.allSatisfy { !$0.uploaded || !$0.stored || local.contains(Self.key($0.id)) }
     }
 
-    struct OrderPlan {
+    struct OrderPlan: Codable, Equatable {
         let expected: [String]
         var target: [String]
         var completed: [String] = []
         var conflicts: [String] = []
+    }
+
+    mutating func beginOrderWrite(year: Int, plan: OrderPlan) {
+        if sharing?.pendingOrders == nil { sharing?.pendingOrders = [:] }
+        sharing?.pendingOrders?[year] = plan
+    }
+
+    mutating func acknowledgeOrder(year: Int, plan: OrderPlan) {
+        sharing?.pendingOrders?[year] = nil
+        for id in plan.conflicts + plan.completed { finish(id) }
+        if sharing?.sharedOrders == nil { sharing?.sharedOrders = [:] }
+        sharing?.sharedOrders?[year] = plan.target
+        // A newer move can replace the submitted operation while the RPC is suspended.
+        for i in sharing?.outbox.indices ?? 0..<0 where sharing?.outbox[i].year == year {
+            if sharing?.outbox[i].order?.base != nil {
+                sharing?.outbox[i].order?.base = plan.target
+            }
+        }
+    }
+
+    mutating func reconcileOrder(year: Int, remote: RemoteState) {
+        guard let sent = sharing?.pendingOrders?[year] else { return }
+        let current = remote.order(in: year)
+        let retained = Set(current)
+        let submitted = Set(sent.target)
+        // A later addition or deletion does not invalidate the relative order we sent.
+        if current.filter(submitted.contains) == sent.target.filter(retained.contains) {
+            acknowledgeOrder(year: year, plan: sent)
+        } else {
+            sharing?.pendingOrders?[year] = nil
+        }
     }
 
     // Project each edit onto its own slots. Include unseen rows in every server write.
@@ -268,6 +339,8 @@ extension MemoryIndex {
         let registered = Set(current)
         let local = Set((self.year(year)?.photos ?? []).map { Self.key($0.id) })
         var plan = OrderPlan(expected: current, target: current)
+        var imports: [String] = []
+        var importIDs: [String] = []
         for op in sharing?.outbox ?? [] where op.kind == .order && op.year == year {
             // Old indexes did not distinguish an import from a move. Never publish an ambiguous order.
             guard let change = op.order else {
@@ -278,10 +351,22 @@ extension MemoryIndex {
                 plan.conflicts.append(op.id)
                 continue
             }
+            if change.base == nil {
+                imports += change.ids
+                importIDs.append(op.id)
+                continue
+            }
             plan.target = change.applying(to: plan.target)
             if change.ids.allSatisfy({ registered.contains($0) || !local.contains($0) }) {
                 plan.completed.append(op.id)
             }
+        }
+        // Keep later batches until the oldest missing photo can return to its original slot.
+        if !imports.isEmpty {
+            plan.target = PhotoOrder(ids: imports).applying(to: plan.target)
+        }
+        if imports.allSatisfy({ registered.contains($0) || !local.contains($0) }) {
+            plan.completed += importIDs
         }
         return plan
     }
@@ -352,6 +437,7 @@ extension MemoryIndex {
         for at in years.indices {
             let year = years[at].year
             preserveInitialCover(year: year)
+            reconcileOrder(year: year, remote: remote)
             let plan = orderPlan(year: year, remote: remote)
             if sharing?.sharedOrders == nil { sharing?.sharedOrders = [:] }
             sharing?.sharedOrders?[year] = plan.expected
@@ -368,9 +454,16 @@ extension MemoryIndex {
                 var other = ids.filter { !pendingIDs.contains($0) }.makeIterator()
                 ids = localIDs.map { pendingIDs.contains($0) ? $0 : other.next() ?? $0 }
             }
+            var imports: [String] = []
             for op in sharing?.outbox ?? [] where op.year == year && op.kind == .order && !plan.conflicts.contains(op.id) {
-                if let change = op.order { ids = change.applying(to: ids) }
+                guard let change = op.order else { continue }
+                if change.base == nil {
+                    imports += change.ids
+                } else {
+                    ids = change.applying(to: ids)
+                }
             }
+            if !imports.isEmpty { ids = PhotoOrder(ids: imports).applying(to: ids) }
             years[at].photos = ids.compactMap { byID[$0] }
             if plan.target == plan.expected {
                 for id in plan.completed { finish(id) }

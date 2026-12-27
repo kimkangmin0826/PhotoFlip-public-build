@@ -212,11 +212,14 @@ final class SharingModel: ObservableObject {
         try store.apply { $0.prepareForUpload(remote) }
 
         var uploads = PhotoTransfers()
+        var capacity = ClaimCapacity(sizes: store.index.sharing?.deferredClaimSizes ?? [:])
         var attempted = Set<String>()
         let stored = Set((remote.photos ?? []).filter(\.stored).map { MemoryIndex.key($0.id) })
         let missing = remote.missingFileIDs
         try await uploads.run(store.index.uploads(remote), id: { $0.photo.id }) { item in
-            guard store.index.photoKeys.contains(MemoryIndex.key(item.photo.id)) else { return .complete }
+            let original = MemoryIndex.key(item.photo.id)
+            guard store.index.photoKeys.contains(original) else { return .complete }
+            if item.step == .claim && !capacity.canPrepare(original) { return .full }
             var id = item.photo.id
             let file: (jpeg: Data, sha: String, added: Double)?
             if item.step == .confirm {
@@ -227,10 +230,18 @@ final class SharingModel: ObservableObject {
                 file = prepared
             }
             if item.step == .claim, let file {
-                let reply = try await rpc("claim_photo", [
-                    "p_id": id, "p_year": item.year, "p_title": store.index.year(item.year)?.title ?? "",
-                    "p_sha": file.sha, "p_size": file.jpeg.count, "p_registered": file.added
-                ])
+                guard capacity.canClaim(original, bytes: file.jpeg.count) else { return .full }
+                let reply: Reply
+                do {
+                    reply = try await rpc("claim_photo", [
+                        "p_id": id, "p_year": item.year, "p_title": store.index.titleForRegistration(year: item.year),
+                        "p_sha": file.sha, "p_size": file.jpeg.count, "p_registered": file.added
+                    ])
+                    if reply.status == "full" { throw SharingError.full }
+                } catch SharingError.full {
+                    capacity.reject(original)
+                    return .full
+                }
                 if reply.status == "deleted" {
                     try store.discard([item.photo]) { $0.remove(photoID: id, year: item.year) }
                     return .complete
@@ -250,6 +261,8 @@ final class SharingModel: ObservableObject {
             }
             return .complete
         }
+        let deferred = capacity.sizes.filter { uploads.outcomes[$0.key] == .full }
+        try store.apply { $0.sharing?.deferredClaimSizes = deferred.isEmpty ? nil : deferred }
         if uploads.interrupted { throw SharingError.offline }
 
         // The previous device may have stored the object just before losing its seat.
@@ -272,7 +285,7 @@ final class SharingModel: ObservableObject {
         }
         // Including a deletion the dedupe step just recorded.
         try await send([.delete, .title, .cover, .seed], registeredIn: remote)
-        let orderConflict = try await sendOrders(remote)
+        let orders = try await sendOrders(remote)
 
         remote = try await pull()
         guard remote.status == "ok", let couple = remote.couple else { connected = false; return }
@@ -309,7 +322,8 @@ final class SharingModel: ObservableObject {
                                   body: try JSONSerialization.data(withJSONObject: ["prefixes": paths]))
         }
         var notices: [String] = []
-        if orderConflict { notices.append("다른 기기에서도 순서를 바꿨어요. 공유 앨범의 순서를 유지했어요.") }
+        if orders.conflict { notices.append("다른 기기에서도 순서를 바꿨어요. 공유 앨범의 순서를 유지했어요.") }
+        if orders.deferred { notices.append("사진 순서 변경은 다음 동기화에서 다시 시도해요.") }
         if !cleaned { notices.append("삭제된 사진의 서버 파일 정리를 다음 동기화에서 다시 시도해요.") }
         if !remote.missingFileIDs.subtracting(store.index.photoKeys).isEmpty {
             notices.append("서버에 사진 파일이 없어요. 사진이 남아 있는 기기에서 동기화해 주세요.")
@@ -325,28 +339,43 @@ final class SharingModel: ObservableObject {
         message = notices.isEmpty ? nil : notices.joined(separator: "\n")
     }
 
-    private func sendOrders(_ remote: RemoteState) async throws -> Bool {
+    private func sendOrders(_ remote: RemoteState) async throws -> (conflict: Bool, deferred: Bool) {
         let years = Set((store.index.sharing?.outbox ?? []).filter { $0.kind == .order }.map(\.year))
         var conflicted = false
+        var deferred = false
         for year in years.sorted() {
+            try store.apply { $0.reconcileOrder(year: year, remote: remote) }
             let plan = store.index.orderPlan(year: year, remote: remote)
             if !plan.conflicts.isEmpty { conflicted = true }
             if plan.target != plan.expected {
-                let reply = try await rpc("set_order_if_current", [
-                    "p_year": year, "p_expected": plan.expected, "p_ids": plan.target
-                ])
+                try store.apply { $0.beginOrderWrite(year: year, plan: plan) }
+                let reply: Reply
+                do {
+                    reply = try await rpc("set_order_if_current", [
+                        "p_year": year, "p_expected": plan.expected, "p_ids": plan.target
+                    ])
+                    if reply.status != "ok" && reply.status != "conflict" { throw Self.error(reply.status) }
+                } catch SharingError.failed(let status) where status != 401 && status != 403 {
+                    deferred = true
+                    continue
+                } catch SharingError.offline {
+                    // The final pull can still recover a lost reply if the connection is back.
+                    return (conflicted, true)
+                }
                 if reply.status == "conflict" {
-                    // The next pull reconciles the original intent with the winning order.
-                    conflicted = true
+                    // A new photo also invalidates the snapshot, without changing anyone's order.
+                    let latest = try await pull()
+                    guard latest.status == "ok" else { throw Self.error(latest.status) }
+                    try store.apply { $0.reconcileOrder(year: year, remote: latest) }
+                    if !store.index.orderPlan(year: year, remote: latest).conflicts.isEmpty {
+                        conflicted = true
+                    }
                     continue
                 }
-                guard reply.status == "ok" else { throw Self.error(reply.status) }
             }
-            try store.apply { index in
-                for id in plan.conflicts + plan.completed { index.finish(id) }
-            }
+            try store.apply { $0.acknowledgeOrder(year: year, plan: plan) }
         }
-        return conflicted
+        return (conflicted, deferred)
     }
 
     private func send(_ kinds: [SyncOp.Kind], registeredIn remote: RemoteState? = nil) async throws {
@@ -370,7 +399,11 @@ final class SharingModel: ObservableObject {
                     }
                 }
             case .order: continue
-            case .seed: if let memory { call = ("seed_year", ["p_year": op.year, "p_title": memory.title, "p_cover": NSNull()]) }
+            case .seed:
+                if memory != nil {
+                    call = ("seed_year", ["p_year": op.year, "p_title": store.index.titleForRegistration(year: op.year),
+                                          "p_cover": NSNull()])
+                }
             }
             if let (name, values) = call {
                 let reply = try await rpc(name, values)
