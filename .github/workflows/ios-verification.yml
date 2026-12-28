@@ -104,7 +104,7 @@ jobs:
           xcodebuild -project PhotoFlip.xcodeproj -scheme PhotoFlip \
             -destination "platform=iOS Simulator,id=$DEVICE_ID" \
             -derivedDataPath "$RUNNER_TEMP/photoflip-tests" \
-            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build-for-testing
+            CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES build-for-testing 2>&1 | tee "$RUNNER_TEMP/simulator-build.log"
 
       - name: Run unit, UI and PhotoKit integration tests
         if: ${{ inputs.tests }}
@@ -124,9 +124,14 @@ jobs:
           def chunk(kind, data):
               return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
           for number in range(60):
-              row = b"\x00" + bytes((number * 4, 90, 180)) * 64
+              # Reading order: RGBY. Clockwise turns give BRYG and YBGR.
+              # Keep all 60 photos distinct without changing the dominant colours.
+              red, green, blue, yellow = (bytes(rgb) for rgb in (
+                  (240, number, 20), (20, 240, number), (number, 20, 240), (240, 240, number)))
+              top = b"\x00" + red * 32 + green * 32
+              bottom = b"\x00" + blue * 32 + yellow * 32
               png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0))
-                     + chunk(b"IDAT", zlib.compress(row * 64)) + chunk(b"IEND", b""))
+                     + chunk(b"IDAT", zlib.compress(top * 32 + bottom * 32)) + chunk(b"IEND", b""))
               with open(f"{sys.argv[1]}/seed{number:02}.png", "wb") as file:
                   file.write(png)
           PY
@@ -199,6 +204,8 @@ jobs:
               "testAPhotoThatCannotBeKeptStaysInTheList",
               "testTurningSomePhotosLeavesTheOthersAlone",
               "testRotateAndMirrorModesAreSeparate",
+              "testRotationSavePersistsBothTurns",
+              "testSavedQuarterAndHalfTurnPixels",
           ]
           for test in required:
               if not any(str(node.get("name", "")).startswith(test) and node.get("result") == "Passed" for node in results):
@@ -244,7 +251,7 @@ jobs:
           set -euo pipefail
           xcodebuild -project PhotoFlip.xcodeproj -scheme PhotoFlip -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/photoflip-device" \
-            CODE_SIGNING_ALLOWED=NO build
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/device-build.log"
           app="$RUNNER_TEMP/photoflip-device/Build/Products/Release-iphoneos/PhotoFlip.app"
           binary="$app/PhotoFlip"
           test -f "$binary"
@@ -268,6 +275,37 @@ jobs:
             shasum -a 256 PhotoFlip-unsigned.ipa > PhotoFlip-unsigned.ipa.sha256
           )
 
+      # Synthetic seed photos only. Failure screenshots are included.
+      - name: Export UI test screenshots
+        id: screenshots
+        if: ${{ !cancelled() && inputs.tests && steps.simulator_tests.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/photoflip-screenshots"
+          status=0
+          for suite in PhotoFlipUITests alone small; do
+            bundle="$RUNNER_TEMP/$suite.xcresult"
+            if [[ ! -d "$bundle" ]]; then
+              if [[ "$suite" == PhotoFlipUITests ]]; then status=1; fi
+              continue
+            fi
+            xcrun xcresulttool export attachments --path "$bundle" \
+              --output-path "$RUNNER_TEMP/photoflip-screenshots/$suite" || status=1
+          done
+          if [[ -z "$(find "$RUNNER_TEMP/photoflip-screenshots/PhotoFlipUITests" -type f -iname '*.png' -print -quit 2>/dev/null)" ]]; then
+            echo "::error::No primary UI screenshots were exported"
+            status=1
+          fi
+          exit "$status"
+
+      - if: ${{ !cancelled() && inputs.tests }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: PhotoFlip-screenshots
+          path: ${{ runner.temp }}/photoflip-screenshots/
+          retention-days: 30
+          if-no-files-found: warn
+
       - name: Check artifact size
         id: artifact_size
         if: ${{ !cancelled() && (steps.device_package.outcome == 'success' || steps.simulator_tests.outcome == 'success') }}
@@ -289,6 +327,21 @@ jobs:
           path: ${{ runner.temp }}/photoflip-artifacts/
           retention-days: 30
           if-no-files-found: error
+
+      - name: Upload failure diagnostics
+        if: ${{ !cancelled() && failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: PhotoFlip-failure-logs
+          path: |
+            ${{ runner.temp }}/simulator-build.log
+            ${{ runner.temp }}/device-build.log
+            ${{ runner.temp }}/PhotoFlip*Tests*.log
+            ${{ runner.temp }}/alone*.log
+            ${{ runner.temp }}/small*.log
+            ${{ runner.temp }}/photoflip-artifacts/*.json
+          if-no-files-found: warn
+          retention-days: 30
 
   release:
     needs: verify

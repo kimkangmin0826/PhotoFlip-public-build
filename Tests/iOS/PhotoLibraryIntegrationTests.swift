@@ -129,6 +129,56 @@ final class PhotoLibraryIntegrationTests: XCTestCase {
         #endif
     }
 
+    func testSavedQuarterAndHalfTurnPixels() async throws {
+        #if targetEnvironment(simulator)
+        guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {
+            throw XCTSkip("별도 테스트 시뮬레이터에서 PHOTOFLIP_LIBRARY_TEST=1을 설정하세요.")
+        }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let canvas = try XCTUnwrap(CGContext(data: nil, width: 96, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        // Quartz draws from the bottom left. The saved fixture reads RGBY from the top left.
+        let colors: [String: [UInt8]] = ["R": [255, 0, 0], "G": [0, 255, 0], "B": [0, 0, 255], "Y": [255, 255, 0]]
+        for (index, key) in ["B", "Y", "R", "G"].enumerated() {
+            let rgb = try XCTUnwrap(colors[key]).map { CGFloat($0) / 255 }
+            canvas.setFillColor(red: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1)
+            canvas.fill(CGRect(x: index % 2 * 48, y: index / 2 * 32, width: 48, height: 32))
+        }
+        let png = try encoded(try XCTUnwrap(canvas.makeImage()), .png)
+
+        func check(_ input: PHContentEditingInput, width: Int, height: Int, order: [String]) throws {
+            try assertDimensions(input, width: width, height: height)
+            let url = try XCTUnwrap(input.fullSizeImageURL)
+            let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            for (index, key) in order.enumerated() {
+                let x = image.width * (index % 2 * 2 + 1) / 4
+                let y = image.height * (index / 2 * 2 + 1) / 4
+                let actual = try color(of: image, x: x, y: y)
+                let expected = try XCTUnwrap(colors[key])
+                for channel in expected.indices {
+                    XCTAssertEqual(Double(actual[channel]), Double(expected[channel]), accuracy: 30,
+                                   "quadrant \(index), channel \(channel), expected \(key)")
+                }
+            }
+        }
+
+        for turns in [1, 2] {
+            let id = try await create { $0.addResource(with: .photo, data: png, options: nil) }
+            let before = try await PhotoRequests.input(for: asset(id), network: false)
+            try check(before, width: 96, height: 64, order: ["R", "G", "B", "Y"])
+            let result = try await edit(id, action: .rotate, includePNG: true, turns: turns)
+            XCTAssertEqual(result, .success)
+            let saved = try await PhotoRequests.input(for: asset(id), network: false)
+            if turns == 1 {
+                try check(saved, width: 64, height: 96, order: ["B", "R", "Y", "G"])
+            } else {
+                try check(saved, width: 96, height: 64, order: ["Y", "B", "G", "R"])
+            }
+        }
+        #endif
+    }
+
     func testPNGScreenshotAndLivePhotoFlipInPlace() async throws {
         #if targetEnvironment(simulator)
         guard ProcessInfo.processInfo.environment["PHOTOFLIP_LIBRARY_TEST"] == "1" else {

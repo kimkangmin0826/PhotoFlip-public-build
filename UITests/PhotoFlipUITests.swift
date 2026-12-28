@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class PhotoFlipUITests: XCTestCase {
@@ -127,8 +128,16 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
         let bar = app.descendants(matching: .any)["selection-bar"].firstMatch
         XCTAssertFalse(bar.exists, "the app must start in viewing mode")
-        app.buttons["선택 모드 켜기"].tap()
+        let hand = app.buttons["선택 모드 켜기"]
+        XCTAssertTrue(hand.waitForExistence(timeout: 5))
+        XCTAssertTrue(hand.isEnabled)
+        XCTAssertTrue(hand.isHittable)
+        let initialTop = grid.frame.minY
+        checkDragGuide(app, grid: grid, initialTop: initialTop)
+        hand.tap()
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["선택 모드 끄기"].waitForExistence(timeout: 5))
+        checkDragGuide(app, grid: grid, initialTop: initialTop)
         let window = app.windows.firstMatch.frame
         XCTAssertLessThanOrEqual(grid.frame.maxY, bar.frame.minY + 1)
         XCTAssertLessThanOrEqual(window.maxY - bar.frame.maxY, 40)
@@ -194,16 +203,21 @@ final class PhotoFlipUITests: XCTestCase {
             XCTAssertTrue(visible.allSatisfy { $0.isSelected == selected }, "stale check mark, expected \(selected)")
         }
 
-        grid.swipeUp()
-        grid.swipeDown()
         // Tree order is not reliable after cells are reused.
         func frames() -> [CGRect] {
             tiles.allElementsBoundByIndex.map(\.frame).sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
         }
+        let atTop = frames()
+        grid.swipeUp()
+        grid.swipeDown()
         let before = frames()
         let first = frames().first
         app.buttons["선택 모드 켜기"].tap()
         XCTAssertEqual(frames().first, first, "entering the mode moved the grid")
+        // Compared without scrolling in between, so that both are measured at the same offset.
+        app.buttons["선택 모드 끄기"].tap()
+        XCTAssertEqual(frames(), before, "leaving the mode moved the grid")
+        app.buttons["선택 모드 켜기"].tap()
         // Selects past the screen, so that cells out of view carry a check mark too.
         dragToBottom(app, grid)
         XCTAssertFalse(app.staticTexts["선택 0장"].exists, "the stroke selected nothing")
@@ -213,7 +227,7 @@ final class PhotoFlipUITests: XCTestCase {
         // Extra swipes only bounce at the top.
         for _ in 0..<8 { grid.swipeDown() }
         expectAll(selected: false)
-        XCTAssertEqual(frames(), before, "leaving the mode moved the grid")
+        XCTAssertEqual(frames(), atTop, "returning to the top after leaving selection moved the grid")
         grid.swipeUp()
         expectAll(selected: false)
         grid.swipeDown()
@@ -321,7 +335,7 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
-    func testRotateAndMirrorModesAreSeparate() {
+    func testRotateAndMirrorModesAreSeparate() throws {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
         app.launch()
@@ -335,13 +349,22 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertLessThanOrEqual(rotate.frame.maxX, drag.frame.minX + 1)
         XCTAssertTrue(rotate.isEnabled)
         XCTAssertTrue(drag.isEnabled)
+        XCTAssertTrue(drag.isHittable)
         XCTAssertFalse(app.buttons["전체 선택 관리"].exists)
-
+        let initialTop = grid.frame.minY
+        checkDragGuide(app, grid: grid, initialTop: initialTop)
         func value(_ index: Int) -> String {
             let cell = tiles.element(boundBy: index)
             return ([cell] + cell.descendants(matching: .any).allElementsBoundByIndex)
                 .compactMap { $0.value as? String }.joined(separator: " ")
         }
+        // The earlier conversion test may have mirrored the first PNG in this simulator.
+        func originalColors() -> [String] {
+            [value(0).contains("좌우반전됨") ? "GRYB" : "RGBY", "RGBY"]
+        }
+        let viewing = try checkTiles(app, tiles, expected: originalColors(), name: "1-viewing")
+        let original = originalColors()
+        try checkHandColor(viewing, frame: drag.frame, screenWidth: app.windows.firstMatch.frame.width)
         let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '회전 저장'")).firstMatch
         let turn = app.buttons["90도 회전"]
 
@@ -352,9 +375,14 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertFalse(app.buttons["미리보기"].exists)
         XCTAssertFalse(app.buttons["좌우반전"].exists)
         XCTAssertFalse(drag.isEnabled)
+        checkDragGuide(app, grid: grid, initialTop: initialTop)
+        snapshot(app, "2-rotate-mode")
 
         // Turning the second photo leaves the first one's preview as it was.
         tiles.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["선택 1장"].waitForExistence(timeout: 5))
+        XCTAssertTrue(turn.isEnabled)
+        snapshot(app, "3-photo-selected")
         turn.tap()
         tiles.element(boundBy: 0).tap()
         tiles.element(boundBy: 1).tap()
@@ -363,12 +391,14 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(app.buttons["회전 저장 2장"].waitForExistence(timeout: 5))
         XCTAssertTrue(value(0).contains("90도 회전"), value(0))
         XCTAssertTrue(value(1).contains("180도 회전"), value(1))
+        try checkTiles(app, tiles, expected: [original[0] == "GRYB" ? "YGBR" : "BRYG", "YBGR"], name: "4-turned-preview")
 
         // Switching the mode off drops the unsaved turns and the selection.
         app.buttons["회전 모드 끄기"].tap()
         XCTAssertFalse(app.descendants(matching: .any)["selection-bar"].firstMatch.exists)
         XCTAssertFalse(value(0).contains("회전"), value(0))
         XCTAssertTrue(drag.isEnabled)
+        try checkTiles(app, tiles, expected: original, name: "5-rotate-off")
         rotate.tap()
         XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 5))
         app.buttons["회전 모드 끄기"].tap()
@@ -380,8 +410,52 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertFalse(save.exists)
         XCTAssertFalse(turn.exists)
         XCTAssertFalse(rotate.isEnabled)
+        checkDragGuide(app, grid: grid, initialTop: initialTop)
+        snapshot(app, "6-mirror-mode")
         app.buttons["선택 모드 끄기"].tap()
         XCTAssertTrue(rotate.isEnabled)
+        snapshot(app, "7-mirror-off")
+        #endif
+    }
+
+    func testRotationSavePersistsBothTurns() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let grid = app.collectionViews["photo-grid"]
+        let tiles = grid.cells.matching(identifier: "photo-cell")
+        // Leave the first two PNGs for the conversion and mode tests.
+        let first = tiles.element(boundBy: 2), second = tiles.element(boundBy: 3)
+        XCTAssertTrue(second.waitForExistence(timeout: 12))
+        try checkTiles(app, tiles, start: 2, expected: ["RGBY", "RGBY"], name: "save-before")
+        app.buttons["회전 모드 켜기"].tap()
+        let turn = app.buttons["90도 회전"]
+        XCTAssertTrue(turn.waitForExistence(timeout: 5))
+        first.tap()
+        second.tap()
+        XCTAssertTrue(app.staticTexts["선택 2장"].waitForExistence(timeout: 5))
+        turn.tap()
+        first.tap()
+        XCTAssertTrue(app.staticTexts["선택 1장"].waitForExistence(timeout: 5))
+        turn.tap()
+        let save = app.buttons["회전 저장 2장"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        try checkTiles(app, tiles, start: 2, expected: ["BRYG", "YBGR"], name: "save-preview")
+        save.tap()
+        let modify = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons
+            .matching(NSPredicate(format: "label BEGINSWITH 'Modify'")).firstMatch
+        if modify.waitForExistence(timeout: 8) { modify.tap() }
+        let done = app.buttons["확인"]
+        XCTAssertTrue(done.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["짜잔! 사진 편집이 완료됐어요 💕"].waitForExistence(timeout: 5))
+        snapshot(app, "save-result")
+        done.tap()
+        XCTAssertTrue(app.buttons["회전 모드 켜기"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(second.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.descendants(matching: .any)["selection-bar"].firstMatch.exists)
+        try checkTiles(app, tiles, start: 2, expected: ["BRYG", "YBGR"], name: "save-relaunched")
         #endif
     }
 
@@ -555,6 +629,102 @@ final class PhotoFlipUITests: XCTestCase {
         origin.withOffset(CGVector(dx: start.midX, dy: start.midY))
             .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: end.x, dy: end.y)),
                    withVelocity: .default, thenHoldForDuration: 5)
+    }
+
+    private func checkDragGuide(_ app: XCUIApplication, grid: XCUIElement, initialTop: CGFloat) {
+        let guide = "옆으로 쓸기 시작하면 어느 방향으로든 이어서 선택하거나 해제해요. 위아래로 쓸면 스크롤돼요."
+        XCTAssertFalse(app.staticTexts[guide].exists)
+        let fragments = NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "옆으로 쓸기", "위아래로 쓸면")
+        XCTAssertFalse(app.descendants(matching: .any).matching(fragments).firstMatch.exists)
+        let tools = app.buttons["정렬"]
+        XCTAssertTrue(tools.exists)
+        XCTAssertEqual(grid.frame.minY, tools.frame.maxY, accuracy: 1, "empty strip below the tools")
+        XCTAssertEqual(grid.frame.minY, initialTop, accuracy: 1, "mode changed the grid's top inset")
+    }
+
+    // Read the rendered pixels in sRGB, accounting for the simulator's display scale.
+    private func pixels(_ screen: UIImage, in frame: CGRect, screenWidth: CGFloat) throws -> [UInt8] {
+        let image = try XCTUnwrap(screen.cgImage)
+        let scale = CGFloat(image.width) / (try XCTUnwrap(screenWidth > 0 ? screenWidth : nil))
+        let rect = frame.applying(CGAffineTransform(scaleX: scale, y: scale)).integral
+        let crop = try XCTUnwrap(image.cropping(to: rect))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var bytes = [UInt8](repeating: 0, count: crop.width * crop.height * 4)
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: crop.width, height: crop.height,
+                bitsPerComponent: 8, bytesPerRow: crop.width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        }
+        return bytes
+    }
+
+    private func checkHandColor(_ screen: UIImage, frame: CGRect, screenWidth: CGFloat) throws {
+        let bytes = try pixels(screen, in: frame.insetBy(dx: 6, dy: 6), screenWidth: screenWidth)
+        // Require solid stroke pixels, excluding antialiased edges and the background.
+        let rose = stride(from: 0, to: bytes.count, by: 4).filter { index in
+            let rgb = (Int(bytes[index]), Int(bytes[index + 1]), Int(bytes[index + 2]))
+            return (abs(rgb.0 - 160) <= 8 && abs(rgb.1 - 46) <= 8 && abs(rgb.2 - 90) <= 8)
+                || (abs(rgb.0 - 255) <= 8 && abs(rgb.1 - 169) <= 8 && abs(rgb.2 - 201) <= 8)
+        }
+        XCTAssertGreaterThan(rose.count, 10, "enabled hand must use rose (#A02E5A or #FFA9C9)")
+    }
+
+    private func tileColors(_ screen: UIImage, frame: CGRect, screenWidth: CGFloat) throws -> String {
+        var colors = ""
+        for y in [0.25, 0.75] {
+            for x in [0.25, 0.75] {
+                let point = CGRect(x: frame.minX + frame.width * x, y: frame.minY + frame.height * y,
+                                   width: 1, height: 1)
+                let rgb = try pixels(screen, in: point, screenWidth: screenWidth)
+                let high = rgb.prefix(3).map { $0 > 160 }
+                switch high {
+                case [true, false, false]: colors += "R"
+                case [false, true, false]: colors += "G"
+                case [false, false, true]: colors += "B"
+                case [true, true, false]: colors += "Y"
+                default: colors += "?"
+                }
+            }
+        }
+        return colors
+    }
+
+    // Wait for PhotoKit thumbnails and keep the exact frame used for the assertions.
+    @discardableResult
+    private func checkTiles(_ app: XCUIApplication, _ tiles: XCUIElementQuery, start: Int = 0,
+                            expected: @autoclosure () -> [String], name: String) throws -> UIImage {
+        let frames = expected().indices.map { tiles.element(boundBy: start + $0).frame }
+        let screenWidth = app.windows.firstMatch.frame.width
+        let deadline = Date().addingTimeInterval(5)
+        while true {
+            let shot = app.screenshot()
+            let actual: [String]
+            do {
+                actual = try frames.map { try tileColors(shot.image, frame: $0, screenWidth: screenWidth) }
+            } catch {
+                attach(shot, name)
+                throw error
+            }
+            let target = expected()
+            if actual == target || Date() >= deadline {
+                attach(shot, name)
+                XCTAssertEqual(actual, target, "\(name): top-left, top-right, bottom-left, bottom-right")
+                return shot.image
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+    }
+
+    private func snapshot(_ app: XCUIApplication, _ name: String) {
+        attach(app.screenshot(), name)
+    }
+
+    private func attach(_ screenshot: XCUIScreenshot, _ name: String) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func answerSystem(_ app: XCUIApplication, _ prefix: String) {

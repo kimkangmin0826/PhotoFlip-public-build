@@ -24,6 +24,10 @@ check() {  # scenario expected_exit expected_runs expected_device
     bash "$here/ui_tests.sh" t plan >/dev/null 2>&1 || got=1
   actual="$got $(cat "$tmp/n") $(cat "$tmp/device_id")"
   [ "$actual" = "$2 $3 $4" ] || { echo "$1: got $actual, expected $2 $3 $4"; exit 1; }
+  if [ "$3" = 2 ]; then
+    grep -q "failed to initialize for UI testing" "$tmp/t-init.log"
+    rm -f "$tmp/t-init.log"
+  fi
 }
 check pass 0 1 first-device
 check fail 1 1 first-device

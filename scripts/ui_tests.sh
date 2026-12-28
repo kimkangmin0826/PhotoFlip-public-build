@@ -18,6 +18,7 @@ for attempt in 1 2; do
   if [ "$attempt" = 1 ] && [ "$code" != 0 ] && grep -q "failed to initialize for UI testing" "$log" \
      && ! grep -q "^Test Case " "$log"; then
     echo "::warning::UI test runner did not start; retrying once on a new simulator"
+    cp "$log" "$RUNNER_TEMP/$name-init.log" || echo "::warning::Could not preserve the first attempt log"
     xcrun simctl shutdown "$device" || true
     bash "$(dirname "$0")/boot_simulator.sh" || break
     continue
