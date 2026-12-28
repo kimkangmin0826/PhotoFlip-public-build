@@ -4,8 +4,7 @@ import XCTest
 final class PhotoFlipUITests: XCTestCase {
     private static var photoAccessAnswered = false
 
-    // The app asks for photo access on launch, even with -ui-test-no-permission, and any test can be the
-    // first one (run alone, renamed or newly added). So no test may rely on another having answered.
+    // Any test can run first or alone. Never rely on another test having granted access.
     override func setUp() {
         super.setUp()
         #if targetEnvironment(simulator)
@@ -20,15 +19,25 @@ final class PhotoFlipUITests: XCTestCase {
         guard !Self.photoAccessAnswered, !name.contains("testGrantFullPhotoLibraryAccess") else { return }
         let app = XCUIApplication()
         app.launch()
-        allowPhotoAccessIfAsked()
+        allowPhotoAccessIfAsked(app)
         app.terminate()
         #endif
     }
 
-    private func allowPhotoAccessIfAsked() {
+    private func allowPhotoAccessIfAsked(_ app: XCUIApplication) {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"]
-        if allow.waitForExistence(timeout: 12) {
-            allow.tap()
+        // A cold simulator can leave the app on its permission screen without presenting the alert.
+        let request = app.buttons["사진 접근 허용"]
+        if !allow.waitForExistence(timeout: 12), request.isHittable {
+            request.tap()
+            _ = allow.waitForExistence(timeout: 12)
+        }
+        if allow.exists { allow.tap() }
+        // The interruption monitor may already have answered. Verify the resulting UI either way.
+        guard app.buttons["선택 모드 켜기"].waitForExistence(timeout: 12),
+              !app.buttons["접근할 사진 추가"].exists else {
+            XCTFail("Full photo access was not confirmed")
+            return
         }
         Self.photoAccessAnswered = true
     }
@@ -109,7 +118,7 @@ final class PhotoFlipUITests: XCTestCase {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
         app.launch()
-        allowPhotoAccessIfAsked()
+        allowPhotoAccessIfAsked(app)
         let settings = app.buttons["settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         let blocked = app.staticTexts["사진 접근 권한이 필요해요"]
