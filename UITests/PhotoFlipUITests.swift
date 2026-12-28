@@ -196,15 +196,24 @@ final class PhotoFlipUITests: XCTestCase {
 
         grid.swipeUp()
         grid.swipeDown()
-        let before = tiles.allElementsBoundByIndex.map(\.frame)
+        // Tree order is not reliable after cells are reused.
+        func frames() -> [CGRect] {
+            tiles.allElementsBoundByIndex.map(\.frame).sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+        }
+        let before = frames()
+        let first = frames().first
         app.buttons["선택 모드 켜기"].tap()
-        app.buttons["전체 선택 관리"].tap()
-        app.buttons["이 앨범 전체 선택"].tap()
-        expectAll(selected: true)
+        XCTAssertEqual(frames().first, first, "entering the mode moved the grid")
+        // Selects past the screen, so that cells out of view carry a check mark too.
+        dragToBottom(app, grid)
+        XCTAssertFalse(app.staticTexts["선택 0장"].exists, "the stroke selected nothing")
         app.buttons["선택 모드 끄기"].tap()
         XCTAssertFalse(app.descendants(matching: .any)["selection-bar"].firstMatch.exists)
         expectAll(selected: false)
-        XCTAssertEqual(tiles.allElementsBoundByIndex.map(\.frame), before, "leaving the mode moved the grid")
+        // Extra swipes only bounce at the top.
+        for _ in 0..<8 { grid.swipeDown() }
+        expectAll(selected: false)
+        XCTAssertEqual(frames(), before, "leaving the mode moved the grid")
         grid.swipeUp()
         expectAll(selected: false)
         grid.swipeDown()
@@ -312,52 +321,67 @@ final class PhotoFlipUITests: XCTestCase {
         #endif
     }
 
-    func testRotateButtonSitsBeforeDragSelectAndPreviews() {
+    func testRotateAndMirrorModesAreSeparate() {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
-        app.launchArguments += ["-convertLosslessFormats", "NO"]
         app.launch()
         let grid = app.collectionViews["photo-grid"]
         XCTAssertTrue(grid.waitForExistence(timeout: 12))
         // One per photo. Matching by label would count a tile's container and its content as two photos.
         let tiles = grid.cells.matching(identifier: "photo-cell")
-        XCTAssertTrue(tiles.element(boundBy: 2).waitForExistence(timeout: 8))
-        let sort = app.buttons["정렬"], rotate = app.buttons["90도 회전"], drag = app.buttons["선택 모드 켜기"]
+        XCTAssertTrue(tiles.element(boundBy: 1).waitForExistence(timeout: 8))
+        let sort = app.buttons["정렬"], rotate = app.buttons["회전 모드 켜기"], drag = app.buttons["선택 모드 켜기"]
         XCTAssertLessThanOrEqual(sort.frame.maxX, rotate.frame.minX + 1)
         XCTAssertLessThanOrEqual(rotate.frame.maxX, drag.frame.minX + 1)
-        drag.tap()
-        XCTAssertFalse(rotate.isEnabled)
+        XCTAssertTrue(rotate.isEnabled)
+        XCTAssertTrue(drag.isEnabled)
+        XCTAssertFalse(app.buttons["전체 선택 관리"].exists)
+
         func value(_ index: Int) -> String {
             let cell = tiles.element(boundBy: index)
             return ([cell] + cell.descendants(matching: .any).allElementsBoundByIndex)
                 .compactMap { $0.value as? String }.joined(separator: " ")
         }
+        let save = app.buttons.matching(NSPredicate(format: "label BEGINSWITH '회전 저장'")).firstMatch
+        let turn = app.buttons["90도 회전"]
 
-        tiles.element(boundBy: 0).tap()
         rotate.tap()
-        XCTAssertTrue(app.buttons["회전 저장 1장"].waitForExistence(timeout: 5))
-        tiles.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["회전 취소"].waitForExistence(timeout: 5))
+        XCTAssertTrue(save.exists)
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertFalse(app.buttons["미리보기"].exists)
+        XCTAssertFalse(app.buttons["좌우반전"].exists)
+        XCTAssertFalse(drag.isEnabled)
 
         // Turning the second photo leaves the first one's preview as it was.
+        tiles.element(boundBy: 0).tap()
+        turn.tap()
+        tiles.element(boundBy: 0).tap()
         tiles.element(boundBy: 1).tap()
-        rotate.tap()
-        rotate.tap()
+        turn.tap()
+        turn.tap()
         XCTAssertTrue(app.buttons["회전 저장 2장"].waitForExistence(timeout: 5))
         XCTAssertTrue(value(0).contains("90도 회전"), value(0))
         XCTAssertTrue(value(1).contains("180도 회전"), value(1))
 
-        // Reading the result of another photo's edit keeps the turns that wait. Conversion is off: it is skipped.
-        tiles.element(boundBy: 1).tap()
-        tiles.element(boundBy: 2).tap()
-        app.buttons["좌우반전"].firstMatch.tap()
-        app.scrollViews.buttons["좌우반전"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["확인"].waitForExistence(timeout: 30))
-        app.buttons["확인"].tap()
-        XCTAssertTrue(app.buttons["회전 저장 2장"].waitForExistence(timeout: 5))
+        // Switching the mode off drops the unsaved turns and the selection.
+        app.buttons["회전 모드 끄기"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["selection-bar"].firstMatch.exists)
+        XCTAssertFalse(value(0).contains("회전"), value(0))
+        XCTAssertTrue(drag.isEnabled)
+        rotate.tap()
+        XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 5))
+        app.buttons["회전 모드 끄기"].tap()
 
-        app.buttons["회전 취소"].tap()
-        XCTAssertFalse(value(0).contains("회전"))
-        XCTAssertFalse(app.buttons["회전 저장 2장"].exists)
+        drag.tap()
+        XCTAssertTrue(app.buttons["미리보기"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["좌우반전"].exists)
+        XCTAssertFalse(app.buttons["회전 취소"].exists)
+        XCTAssertFalse(save.exists)
+        XCTAssertFalse(turn.exists)
+        XCTAssertFalse(rotate.isEnabled)
+        app.buttons["선택 모드 끄기"].tap()
+        XCTAssertTrue(rotate.isEnabled)
         #endif
     }
 
@@ -488,14 +512,21 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
 
         // All but one in bulk, then the very last one from the viewer.
+        func deleteSelected() {
+            app.buttons["delete-selected"].tap()
+            confirm(app)
+            answerSystem(app, "Delete")
+            XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 20))
+        }
         app.buttons["선택 모드 켜기"].tap()
-        app.buttons["전체 선택 관리"].tap()
-        app.buttons["이 앨범 전체 선택"].tap()
-        photos.element(boundBy: 0).tap()
-        app.buttons["delete-selected"].tap()
-        confirm(app)
-        answerSystem(app, "Delete")
-        XCTAssertTrue(app.staticTexts["선택 0장"].waitForExistence(timeout: 20))
+        // One stroke takes everything below the screen; the few that are left are tapped.
+        dragToBottom(app, grid)
+        deleteSelected()
+        let left = photos.count
+        if left > 1 {
+            for index in 1..<left { photos.element(boundBy: index).tap() }
+            deleteSelected()
+        }
         app.buttons["선택 모드 끄기"].tap()
         XCTAssertTrue(photos.element(boundBy: 0).waitForExistence(timeout: 8))
         XCTAssertEqual(photos.count, 1)
@@ -509,6 +540,21 @@ final class PhotoFlipUITests: XCTestCase {
         XCTAssertTrue(position.waitForNonExistence(timeout: 10), "the viewer must close with nothing left")
         XCTAssertTrue(app.staticTexts["표시할 사진이 없어요"].waitForExistence(timeout: 10))
         #endif
+    }
+
+    // A sideways stroke from a lower tile to the bottom edge, held until the grid stops at its end.
+    private func dragToBottom(_ app: XCUIApplication, _ grid: XCUIElement) {
+        let end = CGPoint(x: grid.frame.maxX - 30, y: grid.frame.maxY - 8)
+        let frames = grid.cells.matching(identifier: "photo-cell").allElementsBoundByIndex.map(\.frame)
+            .filter { grid.frame.contains(CGPoint(x: $0.midX, y: $0.midY)) }
+            .sorted { ($0.minY, $0.minX) < ($1.minY, $1.minX) }
+        guard let start = frames.first(where: { end.x - $0.midX > end.y - $0.midY + 20 }) else {
+            return XCTFail("no tile can start a sideways stroke to the bottom edge")
+        }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: start.midX, dy: start.midY))
+            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: end.x, dy: end.y)),
+                   withVelocity: .default, thenHoldForDuration: 5)
     }
 
     private func answerSystem(_ app: XCUIApplication, _ prefix: String) {

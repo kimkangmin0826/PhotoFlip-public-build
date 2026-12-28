@@ -19,6 +19,8 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     @Published private(set) var days: [PhotoDay] = []
     @Published private(set) var albums: [PHAssetCollection] = []
     @Published private(set) var selected: Set<String> = []
+    // Never persisted: every launch starts in viewing mode.
+    @Published private(set) var mode: EditMode?
     // Previewed only; the library changes when they are saved.
     @Published private(set) var turns: [String: Int] = [:]
     @Published private(set) var revision = 0
@@ -29,8 +31,6 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     @Published private(set) var total = 0
     @Published private(set) var download: Double?
     @Published var report: BatchReport?
-    // Goes up when selection mode should end: a result was confirmed, or a mirror run left nothing to retry.
-    @Published private(set) var selectionExits = 0
     @Published private(set) var deleting = false
 
     let images = PHCachingImageManager()
@@ -55,7 +55,6 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
 
     var hasAccess: Bool { access == .authorized || access == .limited }
     var albumTitle: String { albums.first(where: { $0.localIdentifier == albumID })?.localizedTitle ?? "모든 사진" }
-    var allVisibleSelected: Bool { !orderedIDs.isEmpty && orderedIDs.allSatisfy { selected.contains($0) } }
 
     func authorize() async {
         if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
@@ -86,6 +85,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
             selected = []
             selectedOrder = []
             turns = [:]
+            mode = nil
             days = []
             orderedIDs = []
             drag = nil
@@ -196,9 +196,25 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
     func clearTurns() { turns = [:] }
 
     func toggle(_ id: String) { setSelected([id], to: !selected.contains(id)) }
-    func selectAll() { setSelected(orderedIDs, to: true) }
     func clearSelection() { selected = []; selectedOrder = [] }
-    func endSelectionMode() { selectionExits += 1 }
+    // A mode button only switches its own mode; the other one has to be switched off first.
+    // Leaving drops the selection and the unsaved turns, so the next time starts from nothing.
+    func toggleMode(_ tapped: EditMode) {
+        guard mode == nil || mode == tapped else { return }
+        if mode == nil {
+            mode = tapped
+        } else {
+            mode = nil
+            clearSelection()
+            clearTurns()
+        }
+    }
+
+    // After a result: turns still waiting keep the mode, so that reading it never drops them.
+    func endSelectionMode() {
+        if turns.isEmpty { mode = nil }
+        clearSelection()
+    }
 
     // Indexes are positions in the visible grid, counted across date groups.
     func beginDrag(at index: Int) {
@@ -322,7 +338,7 @@ final class PhotoLibraryModel: NSObject, ObservableObject, PHPhotoLibraryChangeO
                 for entry in result.entries where entry.outcome == .success { turns[entry.id] = nil }
             }
             if (action == .flip || action == .rotate) && !cancelled && result.allSucceeded && selected.isEmpty {
-                selectionExits += 1
+                endSelectionMode()
             }
             refresh()
             report = result

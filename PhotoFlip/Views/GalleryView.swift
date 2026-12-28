@@ -14,8 +14,6 @@ struct GalleryView: View {
     @StateObject private var memories = MemoryStore.forLaunch()
     // Only the content under the shared header changes; the app starts on the gallery.
     @State private var showingMemories = false
-    // Never persisted: every launch starts in viewing mode.
-    @State private var selecting = false
     @State private var viewing: ViewerStart?
     @State private var confirmingDelete = false
     @State private var deleteFailure: String?
@@ -56,7 +54,7 @@ struct GalleryView: View {
                         } else {
                             gallery
                         }
-                        if selecting { selectionBar }
+                        if library.mode != nil { selectionBar }
                     }
                 } else {
                     accessView
@@ -97,11 +95,6 @@ struct GalleryView: View {
         }
         .task { memories.sharing.sync() }
         .onChange(of: scenePhase) { _, phase in if phase == .active { memories.sharing.sync() } }
-        .onChange(of: library.selectionExits) {
-            // Turns still waiting keep the mode, so that reading a result never drops them.
-            selecting = !library.turns.isEmpty
-            library.clearSelection()
-        }
         .task {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-ui-test-no-permission") { return }
@@ -222,57 +215,32 @@ struct GalleryView: View {
                 Image(systemName: "arrow.up.arrow.down").frame(minWidth: 44, minHeight: 44)
                     .accessibilityLabel("정렬")
             }
-            Button {
-                if selecting { library.rotateSelected() } else { selecting = true }
-            } label: {
-                Image(systemName: "rotate.right").frame(minWidth: 44, minHeight: 44)
-                    .accessibilityLabel("90도 회전")
+            Button { library.toggleMode(.rotate) } label: {
+                modeIcon("rotate.right", on: library.mode == .rotate, blocked: library.mode == .flip)
             }
-            .disabled(library.working || (selecting && library.selected.isEmpty))
-            Button {
-                selecting.toggle()
-                // Leaving the mode drops the selection, so the next time starts from nothing.
-                if !selecting {
-                    library.clearSelection()
-                    library.clearTurns()
-                }
-            } label: {
-                Image(systemName: selecting ? "hand.draw.fill" : "hand.draw")
-                    .foregroundStyle(selecting ? Princess.onAccent : Color.secondary)
-                    .frame(width: 36, height: 36)
-                    .background(selecting ? Princess.accent : Color.clear, in: Circle())
-                    .frame(minWidth: 44, minHeight: 44)
+            .disabled(library.working || library.mode == .flip)
+            .accessibilityLabel(library.mode == .rotate ? "회전 모드 끄기" : "회전 모드 켜기")
+            Button { library.toggleMode(.flip) } label: {
+                modeIcon(library.mode == .flip ? "hand.draw.fill" : "hand.draw",
+                         on: library.mode == .flip, blocked: library.mode == .rotate)
             }
-            .accessibilityLabel(selecting ? "선택 모드 끄기" : "선택 모드 켜기")
-            if selecting { selectionMenu }
+            .disabled(library.mode == .rotate)
+            .accessibilityLabel(library.mode == .flip ? "선택 모드 끄기" : "선택 모드 켜기")
         }
     }
 
-    private var selectionMenu: some View {
-        Menu {
-            Button("이 앨범 전체 선택") { library.selectAll() }
-                .disabled(library.allVisibleSelected)
-            Button("전체 선택 해제") { library.clearSelection() }
-                .disabled(library.selected.isEmpty)
-        } label: {
-            Image(systemName: "checklist").frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel("전체 선택 관리")
-        }
+    private func modeIcon(_ name: String, on: Bool, blocked: Bool) -> some View {
+        Image(systemName: name)
+            .foregroundStyle(on ? Princess.onAccent : blocked ? Color.secondary : Princess.rose)
+            .frame(width: 36, height: 36)
+            .background(on ? Princess.accent : Color.clear, in: Circle())
+            .frame(minWidth: 44, minHeight: 44)
     }
 
     private var gallery: some View {
-        VStack(spacing: 0) {
-            if selecting {
-                Text("옆으로 쓸기 시작하면 어느 방향으로든 이어서 선택하거나 해제해요. 위아래로 쓸면 스크롤돼요.")
-                    .font(.footnote)
-                    .frame(maxWidth: .infinity)
-                    .padding(8)
-                    .background(Princess.blush)
-            }
-            PhotoGrid(library: library, days: library.days, selected: library.selected,
-                      version: library.gridVersion, minimumTile: min(minimumTile, 160), selecting: selecting,
-                      turns: library.turns, show: showViewer)
-        }
+        PhotoGrid(library: library, days: library.days, selected: library.selected,
+                  version: library.gridVersion, minimumTile: min(minimumTile, 160), selecting: library.mode != nil,
+                  turns: library.turns, show: showViewer)
     }
 
     private var selectionBar: some View {
@@ -285,13 +253,21 @@ struct GalleryView: View {
                 if !library.selected.isEmpty {
                     Button("해제") { library.clearSelection() }.frame(minHeight: 44)
                 }
+                if library.mode == .rotate {
+                    Button("90도 회전", systemImage: "rotate.right") { library.rotateSelected() }
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .disabled(library.selected.isEmpty || library.working)
+                }
                 Button("삭제", systemImage: "trash") { confirmingDelete = true }
                     .labelStyle(.iconOnly)
                     .frame(minWidth: 44, minHeight: 44)
                     .disabled(library.selected.isEmpty || library.working || library.deleting)
                     .accessibilityIdentifier("delete-selected")
                 Menu {
-                    Button(EditAction.undoFlip.title) { review(.undoFlip) }
+                    if library.mode == .flip {
+                        Button(EditAction.undoFlip.title) { review(.undoFlip) }
+                    }
                     Button(EditAction.restoreOriginal.title, role: .destructive) { review(.restoreOriginal) }
                 } label: {
                     Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
@@ -299,21 +275,24 @@ struct GalleryView: View {
                 }
                 .disabled(library.selected.isEmpty || library.working)
             }
-            if !library.turns.isEmpty {
+            if library.mode == .rotate {
                 HStack {
                     Button("회전 취소") { library.clearTurns() }.frame(minHeight: 44)
                     Spacer()
-                    Button("회전 저장 \(library.turns.count)장", systemImage: "rotate.right") { saveTurns() }
+                    Button(library.turns.isEmpty ? "회전 저장" : "회전 저장 \(library.turns.count)장",
+                           systemImage: "rotate.right") { saveTurns() }
                         .buttonStyle(RoseButton())
                 }
-                .disabled(library.working)
+                .disabled(library.turns.isEmpty || library.working)
+                .opacity(library.turns.isEmpty ? 0.55 : 1)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { previewButton; flipButton }
+                    VStack(spacing: 4) { previewButton; flipButton }
+                }
+                .disabled(library.selected.isEmpty || library.working)
+                .opacity(library.selected.isEmpty ? 0.55 : 1)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { previewButton; flipButton }
-                VStack(spacing: 4) { previewButton; flipButton }
-            }
-            .disabled(library.selected.isEmpty || library.working)
-            .opacity(library.selected.isEmpty ? 0.55 : 1)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 4)

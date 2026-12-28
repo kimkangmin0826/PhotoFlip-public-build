@@ -15,6 +15,9 @@ enum EditAction: Sendable {
     }
 }
 
+// The two editing modes. Only one is on at a time; nil is viewing.
+enum EditMode: Sendable { case rotate, flip }
+
 struct FlipAdjustment: Codable, Equatable {
     static let identifier = "com.photoflip.princess.horizontal-mirror"
     static let version = "2"
